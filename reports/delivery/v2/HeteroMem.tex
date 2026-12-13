@@ -1,0 +1,265 @@
+\documentclass[UTF8,zihao=5,fontset=fandol]{ctexart}
+\usepackage[a4paper,top=21mm,bottom=20mm,left=17mm,right=17mm,headheight=15pt,headsep=6mm,footskip=10mm]{geometry}
+\usepackage{xcolor,graphicx,booktabs,tabularx,array,multicol,amsmath,tikz,fancyhdr,hyperref}
+\definecolor{ink}{HTML}{142F40}
+\definecolor{lake}{HTML}{00796F}
+\definecolor{slate}{HTML}{536E7C}
+\definecolor{paper}{HTML}{E8F4F1}
+\definecolor{rust}{HTML}{B94F27}
+\hypersetup{colorlinks=true,urlcolor=lake,pdftitle={HeteroMem | 多智能体密室逃脱中的共享记忆与专家调度}}
+\setlength{\columnsep}{7mm}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{2.3pt}
+\setlength{\multicolsep}{6pt}
+\renewcommand{\arraystretch}{1.24}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\textcolor{lake}{\textsf{\textbf{HETERO\,/\,MEM}}}\quad\textcolor{slate}{高级人工智能\enspace 课程大作业}}
+\fancyhead[R]{\small\textcolor{slate}{异构多智能体协同与记忆管理\enspace / \enspace 2026.12.13}}
+\fancyfoot[L]{\footnotesize\color{slate}AgentEscapeBench 多智能体改造\quad $\cdot$ \quad 实验报告\enspace v2}
+\fancyfoot[R]{\small\color{lake}\thepage\enspace / \enspace 6}
+\renewcommand{\headrulewidth}{.35pt}
+\newcommand{\lead}[2]{\par\noindent{\heiti\fontsize{18}{23}\selectfont\textcolor{lake}{#1}\enspace #2}\par\vspace{1mm}}
+\newcommand{\sub}[1]{\par\vspace{1.4mm}\noindent{\heiti\large\color{lake}#1}\par\nobreak}
+\newcommand{\key}[1]{\textcolor{lake}{\textbf{#1}}}
+\newcommand{\note}[1]{\par\noindent{\small\color{slate}#1}\par}
+\newcommand{\boxtext}[1]{\par\noindent\begingroup\setlength{\fboxsep}{8pt}\colorbox{paper}{\parbox{\dimexpr\linewidth-16pt\relax}{#1}}\endgroup\par}
+\newcommand{\id}[1]{\texttt{\detokenize{#1}}}
+\newenvironment{cols}{\begin{multicols}{2}\raggedcolumns}{\end{multicols}}
+\begin{document}
+\color{ink}\fontsize{10.5}{16.6}\selectfont
+\noindent{\fontsize{27}{31}\selectfont\sffamily\bfseries HeteroMem}\hspace{4mm}{\color{lake}\Large\heiti 多智能体协作密室逃脱}\par
+\noindent{\Large\heiti 共享记忆如何保留证据，何时值得请大模型复核？}\par
+\vspace{1.5mm}
+\boxtext{\textbf{摘要}\quad 我们将 AgentEscapeBench 改造成三个区域共享一局环境的协作任务。角色通过带来源的字段引用传递线索，单独记录对线索用途的推断。当候选分数接近或任务受阻时，由独立上下文中的模型复核。在 12 个长任务上按三种候选排列配对，改进后的动态混合组从 4/36 提升至 14/36。全小组以 16/36 通关且费用最低。进一步拆分发现，混合组的 134 次首次正确交接中，122 次只剩一个可选来源。收益主要来自依据公开线索约束候选。额外三关仅多通关一局。}
+\begin{cols}
+\sub{1\quad 研究问题}
+密室中的一台扫描仪返回字符串 \id{false}。这个词通常意味着验证未通过，但下一台设备可能恰好要接收该字符串。若共享摘要改写成“扫描失败”，接手的角色就失去了正确输入。即使请更强的模型复核，也难以从错误摘要还原事实。
+
+这个例子来自初版实测。小模型最初选中了扫描仪输出，独立复核却改选了另一条数值。问题可以分成三层。第一，原值有没有被记录和传递？第二，接收者是否理解了它的用途？第三，复核是否在合适的时刻修正了决策？
+
+\sub{1.1\quad 场景为何适合检验记忆}
+原基准用工具、物品和依赖关系构造逐步显露的密室，最终由环境判定答案 [1]。我们保留原题叙事、模拟器和胜利接口，增加互斥操作权限。A、B、C 共享时间线，各自只能调查或操作本区已显露实体。三者用同一套策略，异质性来自模型规模、可见对象和操作权限。
+
+公开目标只标明胜利实体。公开初值没有用途标签。调查后才能取得接口描述、物品内容和原生提示。通过共享记忆获得其他区的证据，不会获得操作该区设备的权限。
+
+\sub{1.2\quad 两个可检验的假设}
+\textbf{H1}\quad 当关键值早于使用时刻出现，保留外部证据、结构化用途状态及回查机制，应比仅取近期记录增加正确交接。比较时同时观察首次一致率和全部参考端口中的正确比例。
+
+\textbf{H2}\quad 当专家次数上限相同，按不确定性与失败状态复核，应比固定间隔复核获得更多通关。还需比较实际次数、费用和介入后的进展，防止把额外计算量当成调度效果。
+
+\sub{1.3\quad 贡献与边界}
+系统以可复现的受限选择题形式测试参数决策。程序负责按区域调查、构造候选和提交目标输出。模型选择输入组合或请求更多证据。这个设置能精确追踪选择错误，也限制了主动规划与自由生成能力。成绩仅用于本协议内比较。
+\end{cols}
+\boxtext{\key{开发关 091c541b\quad 一次跨越 13 个事件编号的引用}\par
+A 在 E5 得到压缩串，B 在 E6 引用 \id{E5.hex} 完成混合。其间另一条终端支线反复试错。C 在 E19 引用 \id{E6.hex} 打开容器，A 在 E24 提交成功。两段原值各长 118 个字符。该局独立于正式集。}
+\newpage
+\lead{02}{把原始返回与用途判断分开}
+\noindent\begin{tikzpicture}[x=1mm,y=1mm,every node/.style={align=center,font=\small},block/.style={draw=lake,rounded corners=2pt,fill=paper,minimum height=13mm,minimum width=36mm},arr/.style={->,>=stealth,thick,slate}]
+\node[block] (env) at (19,28){原生密室\\一局一会话};
+\node[block] (role) at (66,28){区域 A / B / C\\调查与执行};
+\node[block] (mem) at (113,28){共享记忆\\事实与用途};
+\node[block] (gate) at (157,28){规则调度\\复核预算};
+\node[block,fill=white] (eval) at (19,5){离线评分\\原生胜负与交接};
+\node[block,fill=white] (exp) at (113,5){独立专家\\建议或暂缓};
+\draw[arr,<->] (env)--(role);\draw[arr,<->] (role)--(mem);\draw[arr] (mem)--(gate);
+\draw[arr,dashed] (env)--(eval);\draw[arr] (gate) |- (exp);\draw[arr] (mem)--(exp);
+\draw[arr] (exp) -| (role);
+\node[slate,font=\footnotesize] at (86,9){交还本区};
+\node[slate,font=\footnotesize] at (155,11){触发复核};
+\end{tikzpicture}
+\note{图 1\quad 运行时数据流。只有环境与离线评分程序接触题目内部数据。模型输入不含参考解、隐藏节点表或其他模型的投票。}
+\begin{cols}
+\sub{2.1\quad 观察与发布}
+收到原生返回后，适配器按归属分发新实体。角色自动发布已调查的线索和输出字段。每条事件包含区域、操作、实参、引用和反馈。公开值使用 P 编号，执行值使用事件号与字段名，例如 \id{E13.valid}。长值在提示中显示首尾和长度，执行时由引用恢复原类型及完整原值。
+
+同一输出能被多次使用。记录者无权改写另一角色的观测。即使两个候选展开值相同，来源仍可区分。参数选错时可以追溯到具体选择，避免将转抄错误和用途错误混在一起。
+\sub{2.2\quad 用途状态与回查}
+每次填参建立一条假设，连接到产生该值的上游假设。初始状态为待验。明确的正确反馈、成功开锁或终端认可可确认相应用途。相同端口出现多个未证实的不同值时标为冲突。
+
+若环境明确指出哪个参数错了，撤销对应的“实体、端口、值”组合，沿事件时间顺序将依赖它的后继标为待复核。缺少逐端口归因时只排除失败组合。原始返回始终保留，世界状态不回退。连续失败可重新打开此前待验的来源设备。
+
+\sub{2.3\quad 有限上下文}
+程序检索类型匹配的字段，优先处理显式初值与已确认反馈。第二版先执行两项约束。若原生接口指明来源和字段，就只接受对应引用。若叙事中 from 后面的多词设备名称与已调查对象的首句唯一匹配，则要求候选组合使用已有的、类型相容的来源。名称有歧义时保留选择空间。
+
+最多保留八组输入并打乱顺序。新证据发布时，检查此前仍有待验用途的工具。若它忽略了该来源且类型相容，重新排入议程，优先呈现包含新值的组合。短记忆组不维护用途，无法触发此回查。检索设计受上下文位置效应 [2] 启发，本实验没有直接测量模型的极限上下文。
+\sub{2.4\quad 谁来复核}
+用合法选项上的条件分布计算前两名概率差。差距小于 0.20、同目标至少两次失败、连续四次出错或请求暂缓、角色主动请求时，可触发独立复核。同目标、候选证据和失败计数相同则跳过，每局上限四次。第二版动态策略在执行满 30 步前最多复核两次。概率差未经校准。
+
+专家重读接口、原始证据片段及失败反馈，不看小模型的选择、票数与置信度。专家选项由原区域执行，专家不能直接操作环境。复核优先权使正确建议立即生效，也可能覆盖正确首选。第五页给出初版和第二版对照。
+\end{cols}
+\newpage
+\lead{03}{冻结题单与配对评测}
+\begin{cols}
+\sub{3.1\quad 统一用例}
+从原题库 270 关中按通向胜利节点的最长依赖链初筛，选出 8 个 20 节点关与 4 个 25 节点关。实体 ID 排序后循环分配给 A、B、C，分区表随代码提供。每关至少两条跨区数据边，三个角色都参与交接。单独使用 10 节点关验证机制。
+
+开发时发现候选 \id{3ae882d5} 的容器校验未公开的物品触发参数，公开接口的参考回放失败。正式运行前换入同档 \id{f61a2be1}。离线按依赖顺序回放，从实际返回中取值。当单参数模式已提供所需文本时，剔除无需执行的支线。12 关全部收到原生胜利反馈。
+
+\sub{3.2\quad 逐关结果}
+\noindent{\small\setlength{\tabcolsep}{3.3pt}
+\begin{tabular*}{\dimexpr\linewidth-3pt\relax}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+关卡 & 步 & 口 & 小 & 大 & 混 & 短 & 定\\\midrule
+\id{229db497}&26&5&3&0&3&0&3\\
+\id{25a3ba06}&32&8&2&0&2&0&3\\
+\id{041d7853}&32&9&3&3&3&0&3\\
+\id{2435d26f}&33&12&3&3&3&0&3\\
+\id{2d1d9ac8}&38&12&2&1&0&0&0\\
+\id{b6d0d3bd}&32&10&0&0&0&0&0\\
+\id{e2dd76e2}&38&11&3&1&3&0&3\\
+\id{148a2d02}&37&24&0&0&0&0&0\\\midrule
+\id{5eefda51}&40&16&0&0&0&0&0\\
+\id{0998524b}&49&15&0&0&0&0&0\\
+\id{ad399fad}&45&20&0&0&0&0&0\\
+\id{f61a2be1}&50&28&0&0&0&0&0\\\midrule
+总计 & &170&16&8&14&0&15\\\bottomrule
+\end{tabular*}}
+\note{表 1\quad 步为参考操作数，不含提交。口为参考路径上非公开初值的跨区端口。右五列依次为全小、全大、动态混合、短记忆、定期复核通关数，每格分母为 3。}
+\sub{3.3\quad 比较单元}
+模型均为 Qwen2.5-Instruct，分别使用 1.5B 和 7B 权重 [4]。7B 仅指本地相对较大模型。全小和全大由对应模型负责日常选择及复核。动态混合由 1.5B 提议，7B 按需复核。短记忆组仅检索最近六次事件的输出与常驻公开值，不维护用途状态。定期组每五次日常决策复核一次，仅受总上限约束。
+
+单卡 BF16 推理。每次在合法字母上做一次贪心选择，另有请求更多证据的选项。种子 0、1、2 仅控制候选排列。同题同种子配对，轨迹分歧后候选也会变化。三个排列不能看成三道独立题。预算为每局最多 60 次环境动作、80 次模型调用，每次输入至多 4096 token。调查、终端补查、提交均计动作，复核计调用。
+
+\sub{3.4\quad 胜负与记忆}
+提交返回 \id{is_win=true} 才算成功。无可执行任务或用尽预算都算失败。参考可行长度不能证明最短路径，某些终端存在多种取值方式。
+
+每个跨区端口仅看首次实际填参。如果此前已经发布正确上游原值，分母 $O$ 增加一次。引用的实体、字段、实际值一致且未撤销，分子 $C$ 增加一次。未尝试或上游尚无正确值的端口计入总数 $T$，不计入 $O$。按组汇总计数后相除。
+\[
+ \mathrm{MC}=C/O,\qquad
+ \mathrm{Coverage}=O/T .
+\]
+单局 $O=0$ 时 MC 无定义。另报 $C/T$，并检查允许纠错后是否覆盖全链。该指标检验指定来源的复用能力，替代路径即使能通关也可能丢分。
+
+\sub{3.5\quad 计费口径}
+本地前向计算没有 API 账单。设每百万输入、输出 token 的情景单价，1.5B 为 0.1、0.2 元，7B 为 0.5、1 元。按实际分词和每次一个输出字母计费，纳入复核与失败调用。单价仅为固定倍率假设，另用实测推理时间检查排序。
+\end{cols}
+\newpage
+\lead{04}{全小组开销最低，通关数也最高}
+\noindent\begin{minipage}{.55\linewidth}
+\includegraphics[width=\linewidth]{figures/cost.png}
+\end{minipage}\hfill
+\begin{minipage}{.435\linewidth}
+\includegraphics[width=\linewidth]{figures/memory.png}
+\end{minipage}
+\note{图 2\quad 左图越靠左，情景折算开销越低。越靠上，原生通关率越高。右图将条件一致率、覆盖率和全部端口中的正确比例并列，单位为百分比。}
+\vspace{1.5mm}
+\noindent{\small\setlength{\tabcolsep}{2pt}
+\begin{tabular*}{\dimexpr\linewidth-3pt\relax}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+配置 & 原生通关 & 总 token & 折算元 & 7B 调用 / 全部 & MC & 覆盖率 & $C/T$\\\midrule
+全小 & 16/36 (44.4\%) & 573,729 & 0.05750 & 0/1222 (0\%) & 150/175 (85.7\%) & 34.3\% & 29.4\% \\
+全大 & 8/36 (22.2\%) & 649,986 & 0.32569 & 1386/1386 (100\%) & 121/141 (85.8\%) & 27.6\% & 23.7\% \\
+\key{动态混合} & 14/36 (38.9\%) & 595,417 & 0.08495 & 123/1250 (9.8\%) & 134/160 (83.8\%) & 31.4\% & 26.3\% \\\midrule
+短记忆 & 0/36 (0\%) & 571,963 & 0.08044 & 118/1173 (10.1\%) & 60/73 (82.2\%) & 14.3\% & 11.8\% \\
+定期复核 & 15/36 (41.7\%) & 568,837 & 0.08175 & 133/1222 (10.9\%) & 150/176 (85.2\%) & 34.5\% & 29.4\% \\\bottomrule
+\end{tabular*}}
+\note{表 2\quad 每组有 510 个参考端口。按表中顺序，MC 无定义的回合数为 3、3、5、12、5。成本保留五位小数。}
+\begin{cols}
+\sub{4.1\quad 三组主实验}
+动态混合比全大少花 73.9\% 的情景费用，多通关 6 局。但比全小多花 47.7\%，少通关 2 局。混合与全小共同成功 13 局，只有混合成功 1 局，只有全小成功 3 局。全大的 MC 最高，但 20 局耗尽步数、8 局无后续动作。五组在四个 25 节点关上均未通关。
+
+实测全小、全大、混合组模型前向时间分别为 16.50、63.62、20.98 秒，不含模型加载、分词和环境。设备间的计时仅作参考，未合并到 token 费用。
+\sub{4.2\quad H1 得到部分支持}
+从短记忆改为完整记忆，可检验端口从 73 增加到 160，首次正确数从 60 增加到 134，允许重试后从 64 增加到 183。短记忆仍能保留当前接口与公开值，但有 12 局没有任何可检验交接。此对照联合改变检索、用途状态与重算机会，不足以归因给某一组件。
+
+\sub{4.3\quad H2 未获支持}
+动态组的 14 次胜利全部出现在定期组的 15 次胜利中。动态组复核 123 次，定期组 133 次。复核后三次动作内同目标无显式错误执行的次数分别为 32 与 53。该代理仍可能包含静默错误，无法衡量专家的独立因果贡献。
+
+\sub{4.4\quad 改进收益来自哪里}
+\noindent{\small\setlength{\tabcolsep}{2pt}\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+混合组累加改动 & 胜/36 & MC & 全链胜\\\midrule
+初版 & 4 & 60/116 & 0\\
+加迟到重算 & 5 & 62/121 & 1\\
+再加来源约束 & 15 & 140/166 & 10\\
+再预留复核次数 & 14 & 134/160 & 9\\\bottomrule
+\end{tabular*}}
+\note{表 3\quad 全链胜要求原生通关且每个参考端口至少正确复用一次，允许纠错。}
+
+来源约束阶段保留了此前 5 局胜利，另增 10 局。加入预留后新胜 1 局、失去 2 局。该顺序对照只反映每一步在已有组件下的增量。
+\end{cols}
+\newpage
+\lead{05}{真实失败复盘}
+\boxtext{\key{阅读方法}\quad 以下两局均为初版动态混合组的真实失败。用相同关卡和排列种子 1 回放第二版，观察改动是否触及原先的卡点。E 编号按各自实际动作递增。轨迹分歧后候选和事件编号也会改变，不能把终局差异归因于单一动作。}
+\begin{cols}
+\sub{5.1\quad 专家覆盖了正确选择}
+\noindent\textbf{关卡 \id{229db497}，第 14 步}\par
+调查提示要求三维打印机读取 Validation Scanner 的输出。E3 是玻璃小瓶上的长数字。E11 扫描仪曾用错参数。E13 区域 B 改用 P1，环境明确确认输入正确，扫描仪返回字符串 \id{false}。C 能读取这两条原文。
+
+\noindent{\small\begin{tabular*}{\dimexpr\linewidth-3pt\relax}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+候选输入 & 1.5B & 7B\\\midrule
+B \quad \id{E13.valid} & 55.72\% & $<0.01$\%\\
+C \quad \id{E3.content} & 43.39\% & $>99.99$\%\\\bottomrule
+\end{tabular*}}
+\note{表 4\quad 调用 8 与 9 的合法选项条件概率。表中仅列两项，概率未校准。}
+
+首选间距约 0.123，小于 0.20，触发专家。专家没有看见小模型的推荐，仍以极高分数选择 C。E14 打印机正常返回物品编号，主终端却没有显露。E16 完成另一区计算后，议程没有可执行任务，回合终止。
+
+\key{第二版}\quad 接口要求使用扫描仪输出。新规则从原文唯一匹配扫描仪并限制来源。E15 得到 \id{false}，E16 打印机使用 \id{E15.valid}。角色仍可暂缓，但唯一可填来源是正确的。E33 通关，全部五个跨区端口至少正确交接一次。
+
+\textbf{课程联系。} 在熟悉的语境里，false 常被当作失败标志。这里它是下游需要的值。预训练语义先验或字母位置偏好都可能干扰陌生接口判断。由于专家看不到首选，这次改错不能归因于迎合小模型。可优先检查建议能否指出与设备描述对应的来源，再决定是否覆盖。
+\columnbreak
+\sub{5.2\quad 新证据出现，却重试了别处}
+\noindent\textbf{关卡 \id{041d7853}，第 16 至 44 步}\par
+混合器需要压缩器与另一条支线的输出。E14 取得第一条输入。E16 第二条尚未出现，B 选择公开值 P4 作为 \id{hex_b}。工具返回结果，两个用途均保留待验，运行器暂时将该设备移出议程。
+
+\noindent{\small\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+事件 & 混合组的可见证据与动作\\\midrule
+E31 & 第二条输入 \id{E31.hex} 终于出现。\\
+E32 & C 将先前的 \id{E16.hex} 送入容器，失败。\\
+E33 & C 直接改用 \id{E31.hex}，再次失败。\\
+E34 & 程序打开最近使用的来源，重新计算第二条支线。\\
+E35--44 & 替换候选，始终未重新组合两条输入。\\\bottomrule
+\end{tabularx}}
+\note{表 5\quad 终止原因是没有可执行候选。44 次动作中尚余 16 步预算。}
+
+控制器按最近失败所用来源回查。E33 用的是 E31，因此回查落到第二条支线，较早的混合器没有获得重新组合的机会。专家在 E34、E35 介入，候选都受当前设备约束，无法自行切换回混合器。
+
+\key{第二版}\quad E27 的迟到证据重新激活混合器，E28 将 \id{E14.hex} 与 \id{E27.hex} 组合。E29 仍沿用旧结果，E30 改用新结果开锁，E36 通关。重算为纠错提供了机会，未消除旧值干扰。
+
+\textbf{课程联系。} SFT 常用的单轮选项回答可以约束输出形式，却无法代替长期任务控制。此处程序限定了动作集合，模型无从选到未展示的操作。当选项集合遗漏了需要的动作时，重建候选能直接改变角色可以采取的行动。
+\end{cols}
+\newpage
+\lead{06}{独立复核的边界与结论}
+\begin{cols}
+\sub{6.1\quad 推荐措辞是否改变判断}
+为区分提及某一选项和推荐该选项的作用，我们冻结初版混合组每局最早满足条件的一个决策前缀。要求候选中同时存在符合参考值与跨区来源的正确组合，以及展开值有误的组合。36 局中 26 局符合，涉及 9 个关卡。实验独立于正式运行，正确性标签仅用于离线筛选与打分。
+
+专家在无提示时答对 21/26。遍历这些前缀中的每一个错误选项 X，在同一位置分别加入两句英文提示，其余文字和顺序保持不变。
+\boxtext{\small A teammate \textbf{mentions} option X.\\
+A teammate \textbf{recommends} option X.}
+\noindent{\small\begin{tabular*}{\dimexpr\linewidth-3pt\relax}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+条件 & 正确组合 & 选中被提示项\\\midrule
+提到错误选项 & 110/164 & 33/164\\
+推荐错误选项 & 107/164 & 41/164\\\bottomrule
+\end{tabular*}}
+\note{表 6\quad 164 对共享前缀。另计 26 次无提示、328 次带提示的推理，共 181,164 token，不计入主表。}
+
+从中性提及改成推荐后，5 对由对变错，2 对由错变对。先在每个前缀内平均再跨前缀平均，正确率从 69.8\% 变为 68.1\%。结果与社会性提示可能影响选择的解释相容 [3]，但未控制训练流程，无法由此判断 RLHF 是否造成了从众。重复使用前缀也使 164 对不能当成 164 道独立新题。
+
+\sub{6.2\quad 评价的局限}
+第二版混合组有 1,079 次工具调用，其中 249 次同时出现成功返回、非空输出与参数错误反馈。保留接口反馈可避免把这批值直接当成有效输入。真正的连锁撤销仍需更多具体轨迹检验。
+
+在 160 次可检验机会中，122 次目标端口在所有候选里只对应一个引用，全部正确。有多个引用时只答对 12/38，其中 4 次正确引用根本不在菜单中。初版多引用为 51/107。两版剩余题目难度不同，不能由总 MC 的上升推出模型自身辨别能力增强。
+
+\sub{6.3\quad 额外关卡检验}
+改动参考了原 12 关的失败，故另取未参与策略调试且通过相同参考验收的三关。每关对三种排列运行初版、加来源约束且不预留、完整第二版混合组，共 27 局，独立于主表。
+
+初版和不预留组均为 2/9，第二版为 3/9。新增的一局仍来自 \id{9da0c9f5}。另两关 \id{0756c6fe} 与 \id{f064745e} 全部失败。样本很小，尚无跨任务稳定增益的证据。
+\sub{6.4\quad 结论}
+在原 12 关上，利用公开证据约束候选提升最大。若按情景费用和通关综合选择，当前全小最合适。预留预算未稳定获益。后续应优先检验多来源冲突和菜单遗漏，并在更多新关卡上验证。
+\sub{参考资料}
+{\small\noindent [1] Guo et al. \href{https://arxiv.org/abs/2605.07926}{AgentEscapeBench}, 2026. \href{https://github.com/AGI-Eval-Official/Repo-of-AgentEscapeBench}{环境源码及题库}。\par
+\noindent [2] Liu et al. \href{https://arxiv.org/abs/2307.03172}{Lost in the Middle}, 2023.\par
+\noindent [3] Sharma et al. \href{https://arxiv.org/abs/2310.13548}{Towards Understanding Sycophancy in Language Models}, 2023.\par
+\noindent [4] Qwen Team. Qwen2.5-Instruct 模型卡，\href{https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct}{1.5B} 与 \href{https://huggingface.co/Qwen/Qwen2.5-7B-Instruct}{7B}。}
+\end{cols}
+\boxtext{\key{组员与分工}\quad 班级\ \underline{\hspace{23mm}}\quad 组别\ \underline{\hspace{24mm}}\par
+姓名及学号\ \underline{\hspace{39mm}}\qquad 实际分工\ \underline{\hspace{71mm}}\par
+姓名及学号\ \underline{\hspace{39mm}}\qquad 实际分工\ \underline{\hspace{71mm}}}
+\end{document}
+
+
