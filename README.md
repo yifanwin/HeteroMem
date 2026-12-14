@@ -21,7 +21,7 @@ python3 scripts/compare.py
 
 ## 安装和验证
 
-Python 3.11、Linux、支持 BF16 的 CUDA GPU。实测使用 PyTorch 2.7.1+cu128、Transformers 5.4.0，每进程单卡 RTX PRO 5000 72 GB。交付包不含模型权重或上游题库。运行准备脚本会从[官方仓库](https://github.com/AGI-Eval-Official/Repo-of-AgentEscapeBench)取回固定版本的环境与关卡。
+Python 3.11、Linux。新配置的本地 Qwen4 需要支持 FP8 的 GPU，服务器有 72 GB 显存。历史交付实测使用 PyTorch 2.7.1+cu128、Transformers 5.4.0，每进程单卡 RTX PRO 5000 72 GB。交付包不含模型权重或上游题库。运行准备脚本会从[官方仓库](https://github.com/AGI-Eval-Official/Repo-of-AgentEscapeBench)取回固定版本的环境与关卡。
 
 ```bash
 python3.11 -m venv .venv
@@ -38,39 +38,49 @@ done
 若只验收环境与已有轨迹，安装 fastapi==0.115.12 和 uvicorn==0.34.2 即可。回放时上游模拟器可能打印十六进制长度错误，代表轨迹中的失败操作。检查最后的回放总数。当前服务器已有依赖，可直接使用下面的环境，无需重装。
 
 ```bash
-export PATH=/data1/wenyifan/lmdf/LastMileDataFlow/.venv/bin:$PATH
-export PYTHONPATH="$PWD/.deps:$PWD"
+source .venv/bin/activate
+export HF_HUB_OFFLINE=1 HF_HOME="$PWD/.deps/hf" VLLM_NO_USAGE_STATS=1
+export XDG_CACHE_HOME="$PWD/.deps/cache" FLASHINFER_WORKSPACE_BASE="$PWD/.deps"
+export TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton" VLLM_CACHE_ROOT="$XDG_CACHE_HOME/vllm"
 export PYTHONDONTWRITEBYTECODE=1 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2
 ```
 
 ## 运行模型
 
-本地权重优先读取 `.models/Qwen2.5-1.5B-Instruct` 与 `.models/Qwen2.5-7B-Instruct`。可从 ModelScope 的 Qwen 同名仓库下载标准 Safetensors 版本。若无目录，Transformers 会从 Hugging Face 的 Qwen 同名仓库加载。建议预留至少 20 GB 模型空间。无需付费接口密钥。
+默认配置见 [experiment.yaml](configs/experiment.yaml)。已有报告、回放和成绩仍对应旧模型。[新模型接入验证](reports/delivery/模型接入.md) 记录单关测试。
 
-先看显存和利用率，再按现场情况设置可见卡。示例用 1 号卡。运行会跳过已存在的 trace，改变配置或重测时请使用新的输出目录。
+- 小模型使用 [Qwen4-35B-A3B-FP8](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B-FP8)，权重放在 `.models/Qwen4-35B-A3B-FP8/`，约 56.1 GiB，包含 `tokenizer-compat/`。下载前执行 `proxy_off`，或在下载子进程中执行 `unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY`。使用 [vLLM nightly](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B) 进程内推理，无需另启服务。加载本地模型及原生分词器，关闭思考，通过 `logprob_token_ids` 获取所有候选字母的首 token 对数概率，在候选内归一化。
+- 大模型使用 `https://newapi.x-era.com/v1` 的 `deepseek-flash`。从 `DEEPSEEK_API_KEY` 或本地 `.models/.deepseek-key` 读取密钥。仅 `--groups large` 时无需本地权重。一次请求取一个 token，关闭思考，按首 token 的前 20 项中有效字母的概率重新归一化。未返回的字母按零处理并记入 `missing_labels`，全部缺失时停止。轨迹记录实际返回的模型名、原始输出和用量。API 用时不计入 GPU 秒数，配置中的价格仍为假设值。
+- 默认新轨迹放在 `outputs/qwen4-deepseek/<profile>`，额外关卡放在同目录的 `transfer/<profile>`。可用 `--out` 指定其他目录。
+
+先看显存和利用率，再按现场情况设置可见卡。示例用 7 号卡。运行会跳过已存在的 trace，改变配置或重测时请使用新的输出目录。
 
 ```bash
 nvidia-smi
 free -h
-export CUDA_VISIBLE_DEVICES=1
+export CUDA_VISIBLE_DEVICES=7
 python -m heteromem.runner --cases 091c541b --out outputs/new-demo
 python -m heteromem.runner --profile v2 --groups small large mixed recent periodic --seeds 0 1 2 --out outputs/new-run
 python -m heteromem.evaluation outputs/new-run
 python -m heteromem.audit outputs/new-run
 ```
 
-完整复现从空输出目录开始。保持 `--profile main` 作为默认值以兼容初版。第二版请显式加 `--profile v2`。额外关卡使用独立分区表，`--cases transfer` 自动写入 `outputs/transfer/<profile>`。运行前确认显存与内存。独立诊断会调用 7B，沿用初版混合组冻结前缀。
+### 复现历史 Qwen2.5 实验
+
+在旧环境运行下面的命令，使用 Transformers 5.4.0 和 `.models/` 下的 Qwen2.5-1.5B-Instruct、Qwen2.5-7B-Instruct。完整复现从空输出目录开始。保持 `--profile main` 作为默认值以兼容初版。第二版请显式加 `--profile v2`。额外关卡使用独立分区表，`--cases transfer` 自动写入 `outputs/transfer/<profile>`。运行前确认显存与内存。独立诊断会调用 7B，沿用初版混合组冻结前缀。
 
 ```bash
-python -m heteromem.runner --cases 091c541b --out outputs/demo
+export PATH=/data1/wenyifan/lmdf/LastMileDataFlow/.venv/bin:$PATH
+export PYTHONPATH="$PWD/.deps:$PWD"
+python -m heteromem.runner --config configs/legacy.yaml --cases 091c541b --out outputs/demo
 for profile in main v2; do
-  python -m heteromem.runner --profile "$profile" --groups small large mixed recent periodic
+  python -m heteromem.runner --config configs/legacy.yaml --profile "$profile" --groups small large mixed recent periodic
 done
 for profile in refresh grounded; do
-  python -m heteromem.runner --profile "$profile" --groups mixed
+  python -m heteromem.runner --config configs/legacy.yaml --profile "$profile" --groups mixed
 done
 for profile in main grounded v2; do
-  python -m heteromem.runner --cases transfer --profile "$profile" --groups mixed
+  python -m heteromem.runner --config configs/legacy.yaml --cases transfer --profile "$profile" --groups mixed
 done
 python -m heteromem.diagnostic
 ```

@@ -1,14 +1,31 @@
+import io
+import json
 import unittest
+from unittest.mock import patch
 
 from heteromem.agents import Task, late_targets, named_sources, options_for, prompt
 from heteromem.environment import Room
 from heteromem.evaluation import handoffs
 from heteromem.memory import Notebook
+from heteromem.model import ChatPolicy
 from heteromem.reference import CANDIDATES, DEV, prepare
 from heteromem.scheduler import Router
 
 
 class Protocol(unittest.TestCase):
+    @patch.dict("os.environ", DEEPSEEK_API_KEY="test-key")
+    @patch("heteromem.model.urlopen")
+    def test_chat_constrains_choices_and_records_usage(self, request):
+        top = [dict(token="Z", logprob=-0.5), dict(token="B", logprob=-2), dict(token="A", logprob=-3)]
+        choice = dict(message={"content": "Z"}, logprobs={"content": [{"top_logprobs": top}]})
+        response = dict(model="resolved", usage=dict(prompt_tokens=22, completion_tokens=1), choices=[choice])
+        request.return_value = io.BytesIO(json.dumps(response).encode())
+        vote = ChatPolicy("deepseek-flash", "https://example.org/v1", 4096).choose("Choose", 3)
+        self.assertEqual((vote["token"], vote["index"], vote["missing_labels"]), ("B", 1, ["C"]))
+        self.assertAlmostEqual(sum(vote["probs"]), 1)
+        self.assertEqual((vote["input"], vote["output"], vote["resolved_model"]), (22, 1, "resolved"))
+        self.assertNotIn("test-key", json.dumps(vote))
+
     def test_late_source_reopens_only_pending_tool(self):
         b = Notebook(["01", "02"])
         ports = [{"name": k, "type": "Hex_String"} for k in ("left", "right")]

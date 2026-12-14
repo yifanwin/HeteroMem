@@ -1,29 +1,32 @@
-"""Constrained next-token policies for local Qwen models."""
+"""Single-letter decisions with local Qwen or a chat completions endpoint."""
+import json
+import math
+import os
 from string import ascii_uppercase
 from time import perf_counter
-
-import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
-from transformers.utils import logging
+from urllib.request import Request, urlopen
 
 from .setup_bench import ROOT
-
-logging.set_verbosity_error()
-logging.disable_progress_bar()
 
 
 class Policy:
     def __init__(self, name, device, context):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers.utils import logging
+
+        logging.disable_progress_bar()
         path = ROOT / ".models" / name
-        source = path if path.exists() else f"Qwen/{name}"
         self.name = name
         self.context = context
+        source = path if path.exists() else f"Qwen/{name}"
         self.tok = AutoTokenizer.from_pretrained(source)
         self.net = AutoModelForCausalLM.from_pretrained(source, dtype=torch.bfloat16).eval().to(device)
         self.ids = [self.tok.encode(c, add_special_tokens=False)[0] for c in ascii_uppercase]
 
-    @torch.inference_mode()
     def choose(self, prompt, n):
+        import torch
+
         ids = self.tok.apply_chat_template([dict(role="user", content=prompt)],
                                            add_generation_prompt=True, return_dict=False)
         if len(ids) > self.context:
@@ -31,9 +34,84 @@ class Policy:
         x = torch.tensor([ids], device=self.net.device)
         torch.cuda.synchronize(self.net.device)
         start = perf_counter()
-        scores = self.net(x, use_cache=False, logits_to_keep=1).logits[0, -1, self.ids[:n]]
+        with torch.inference_mode():
+            scores = self.net(x, use_cache=False, logits_to_keep=1).logits[0, -1, self.ids[:n]]
         probs = scores.float().softmax(-1).tolist()
         duration = perf_counter() - start
         best = max(range(n), key=probs.__getitem__)
         return dict(model=self.name, prompt=prompt, input=len(ids), output=1, seconds=duration,
                     probs=probs, token=ascii_uppercase[best], index=best)
+
+
+class VllmPolicy:
+    def __init__(self, name, context):
+        from vllm import LLM
+
+        self.name = name
+        self.engine = LLM(
+            model=str(ROOT / ".models" / name), trust_remote_code=True,
+            language_model_only=True, max_model_len=context + 1, max_num_seqs=1,
+            enforce_eager=True, generation_config="vllm",
+        )
+        tok = self.engine.get_tokenizer()
+        self.ids = []
+        for label in ascii_uppercase:
+            token, = tok.encode(label, add_special_tokens=False)
+            self.ids.append(token)
+
+    def choose(self, prompt, n):
+        from vllm import SamplingParams
+
+        labels = self.ids[:n]
+        params = SamplingParams(temperature=0, max_tokens=1, logprobs=n, logprob_token_ids=labels)
+        start = perf_counter()
+        result, = self.engine.chat(
+            [dict(role="user", content=prompt)], sampling_params=params,
+            chat_template_kwargs={"reasoning_effort": "off"}, use_tqdm=False,
+        )
+        duration = perf_counter() - start
+        scores = result.outputs[0].logprobs[0]
+        logits = [scores[token].logprob for token in labels]
+        peak = max(logits)
+        weights = [math.exp(score - peak) for score in logits]
+        total = sum(weights)
+        best = logits.index(peak)
+        return dict(model=self.name, backend="vllm", prompt=prompt,
+                    input=len(result.prompt_token_ids), output=1, seconds=duration,
+                    probs=[w / total for w in weights], token=ascii_uppercase[best], index=best)
+
+
+class ChatPolicy:
+    def __init__(self, name, base_url, context):
+        self.name = name
+        self.url = base_url.rstrip("/") + "/chat/completions"
+        self.context = context
+        self.key = os.getenv("DEEPSEEK_API_KEY") or (ROOT / ".models/.deepseek-key").read_text().strip()
+
+    def choose(self, prompt, n):
+        body = dict(model=self.name, messages=[dict(role="user", content=prompt)],
+                    temperature=0, max_tokens=1, thinking={"type": "disabled"},
+                    logprobs=True, top_logprobs=20)
+        request = Request(self.url, json.dumps(body).encode(), headers={
+            "Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
+        start = perf_counter()
+        with urlopen(request, timeout=60) as response:
+            result = json.load(response)
+        duration = perf_counter() - start
+        usage = result["usage"]
+        if usage["prompt_tokens"] > self.context:
+            raise ValueError(f"Prompt exceeds budget: {usage['prompt_tokens']}")
+        choice = result["choices"][0]
+        top = choice["logprobs"]["content"][0]["top_logprobs"]
+        scores = {item["token"]: math.exp(item["logprob"]) for item in top}
+        labels = ascii_uppercase[:n]
+        weights = [scores.get(label, 0.) for label in labels]
+        total = sum(weights)
+        if not total:
+            raise ValueError("No valid option in API top_logprobs")
+        best = max(range(n), key=weights.__getitem__)
+        return dict(model=self.name, resolved_model=result["model"], backend="api",
+                    prompt=prompt, input=usage["prompt_tokens"], output=usage["completion_tokens"],
+                    seconds=duration, probs=[w / total for w in weights],
+                    missing_labels=[c for c in labels if c not in scores],
+                    raw_token=choice["message"]["content"], token=labels[best], index=best)

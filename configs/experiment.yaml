@@ -1,5 +1,7 @@
-small: Qwen2.5-1.5B-Instruct
-large: Qwen2.5-7B-Instruct
+small: Qwen4-35B-A3B-FP8
+small_backend: vllm
+large: deepseek-flash
+large_base_url: https://newapi.x-era.com/v1
 max_steps: 60
 max_calls: 80
 context: 4096

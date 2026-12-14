@@ -11,7 +11,7 @@ import yaml
 from .agents import agenda, late_targets, prompt
 from .environment import ROLES, Room
 from .memory import Notebook
-from .model import Policy
+from .model import ChatPolicy, Policy, VllmPolicy
 from .scheduler import Router, rotate
 from .setup_bench import ROOT, REV
 
@@ -153,15 +153,24 @@ def main():
     if args.profile == "v2":
         cfg.update(reserve_reviews=2, reserve_until=30)
     transfer = args.cases == ["transfer"]
-    folder = args.out or ROOT / ("outputs/transfer" if transfer else "outputs") / args.profile
+    base = ROOT / "outputs"
+    if cfg.get("large_base_url"):
+        base /= "qwen4-deepseek"
+    folder = args.out or (base / "transfer" if transfer else base) / args.profile
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())
     cases = list(zones) if transfer else args.cases or list(zones)[1:]
     policies = {}
     for size in ("small", "large"):
         if any(g == size or g not in ("small", "large") for g in args.groups):
-            policy = Policy(cfg[size], "cuda:0", cfg["context"])
-            policy.choose("Choose A or B.", 2)  # exclude cold initialization
+            if size == "large" and cfg.get("large_base_url"):
+                policy = ChatPolicy(cfg[size], cfg["large_base_url"], cfg["context"])
+            else:
+                if size == "small" and cfg.get("small_backend") == "vllm":
+                    policy = VllmPolicy(cfg[size], cfg["context"])
+                else:
+                    policy = Policy(cfg[size], "cuda:0", cfg["context"])
+                policy.choose("Choose A or B.", 2)  # exclude local cold initialization
             policies[size] = policy
     for seed in args.seeds:
         for case in cases:

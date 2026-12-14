@@ -70,7 +70,7 @@ def measure(trace, reference):
     assert len(calls) == row["small_calls"] + row["large_calls"]
     row["tokens"] = sum(c["input"] + c["output"] for c in calls)
     row["cost"] = row["small_cost"] + row["large_cost"]
-    row["gpu_seconds"] = sum(c["seconds"] for c in calls)
+    row["gpu_seconds"] = sum(c["seconds"] for c in calls if c.get("backend") != "api")
     row["gpu_cost"] = row["gpu_seconds"] * cfg["gpu_hour_cny"] / 3600
     return row, details
 
@@ -108,7 +108,7 @@ def evaluate(folder):
         (folder / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2))
     for group, s in totals.items():
         print(group, s["won"], "/", s["runs"], "tokens", s["tokens"], "CNY", round(s["cost"], 5),
-              "7B", s["large_calls"], "/", s["calls"], "MC", s["correct"], "/", s["opportunities"],
+              "large", s["large_calls"], "/", s["calls"], "MC", s["correct"], "/", s["opportunities"],
               "of", s["ports"], "N/A", s["no_mc"])
     return totals
 
