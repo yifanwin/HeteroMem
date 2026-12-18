@@ -14,6 +14,11 @@ from .memory import Notebook
 from .model import ChatPolicy, Policy, VllmPolicy
 from .scheduler import Router, rotate
 from .setup_bench import ROOT, REV
+from .v3.episode import Episode as AutonomousEpisode
+from .v4.communication import VARIANTS
+from .v4.episode import Episode as TaskEpisode
+from .v4.frontier import VERSION as FRONTIER_VERSION
+from .v4.metrics import local_prices
 
 GROUPS = ("small", "large", "mixed", "recent", "periodic")
 
@@ -143,48 +148,121 @@ def main():
     parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS[:3]))
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
-    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2"), default="main")
+    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3", "v4"), default="main")
+    parser.add_argument("--suite", choices=("v4b",), help="Use the revised 12 rooms with --profile v4")
+    parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32", "v33", "demand", "frontier", *VARIANTS),
+                        help="V3 variants or V4B communication, demand or frontier")
+    parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX","COUNT"),
+                        help="Run a zero-based slice of the fixed job list")
+    parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/experiment.yaml")
+    parser.add_argument("--dry-run", action="store_true", help="List pending jobs without loading either model")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--gpu-memory-utilization", type=float)
     args = parser.parse_args()
-    cfg = yaml.safe_load(args.config.read_text())
-    if args.profile != "main":
+    autonomous = args.profile in ("v3", "v4")
+    if args.variant == "frontier" and set(args.groups) - {"small", "mixed", "large"}:
+        parser.error("frontier supports small, mixed and large")
+    if args.variant in ("demand", "frontier", *VARIANTS):
+        if args.suite != "v4b":
+            parser.error("this variant requires --profile v4 --suite v4b")
+    elif args.variant and args.profile != "v3":
+        parser.error("--variant requires --profile v3")
+    if args.shard and not 0 <= args.shard[0] < args.shard[1]:
+        parser.error("--shard needs 0 <= INDEX < COUNT")
+    if args.paired and (not args.cases or len(args.cases) != len(args.seeds)):
+        parser.error("--paired needs one seed per case")
+    config = args.config or ROOT / "configs" / (f"{args.profile}.yaml" if autonomous else "experiment.yaml")
+    cfg = yaml.safe_load(config.read_text())
+    if autonomous:
+        cfg["profile"] = args.profile
+        if args.variant:
+            cfg["variant"] = args.variant
+        if args.variant == "frontier":
+            cfg["frontier_version"] = FRONTIER_VERSION
+        if args.variant in VARIANTS:
+            cfg["communication_version"] = 3
+        if args.variant in ("v32", "v33"):
+            cfg["answer_hint"] = True
+    elif args.profile != "main":
         cfg.update(refresh=True, grounded=args.profile in ("grounded", "v2"))
     if args.profile == "v2":
         cfg.update(reserve_reviews=2, reserve_until=30)
     transfer = args.cases == ["transfer"]
+    if args.suite:
+        if args.profile != "v4" or transfer:
+            parser.error("--suite v4b requires the V4 course runner")
+        cfg["suite"] = args.suite
     base = ROOT / "outputs"
     if cfg.get("large_base_url"):
         base /= "qwen4-deepseek"
-    folder = args.out or (base / "transfer" if transfer else base) / args.profile
+    name = Path("v3.1") / args.variant if args.variant else Path(args.suite or args.profile)
+    if args.variant in ("demand", "frontier", *VARIANTS):
+        suffix = f"-v{FRONTIER_VERSION}" if args.variant == "frontier" else ""
+        name = Path("v4b-" + args.variant + suffix)
+    elif args.variant in ("v32", "v33"):
+        name = Path("v3." + args.variant[-1])
+    folder = args.out or (base / "transfer" if transfer else base) / name
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())
-    cases = list(zones) if transfer else args.cases or list(zones)[1:]
+    if args.profile == "v4" and not transfer:
+        course = json.loads((ROOT / "cases" / ((args.suite or "v4")+".json")).read_text())
+        cases = args.cases or list(course)
+        if any(c not in course for c in cases):
+            if args.suite or not all(c in zones for c in cases):
+                parser.error("Use one suite per run: V4 course, V3 development or transfer")
+            folder = args.out or base / "v4-dev"
+        else:
+            zones = course
+    else:
+        cases = list(zones) if transfer else args.cases or list(zones)[1:]
+    jobs = []
+    for i, seed in enumerate(args.seeds):
+        for j, case in enumerate([cases[i]] if args.paired else cases):
+            index = i if args.paired else i * len(cases) + j
+            if args.shard and index % args.shard[1] != args.shard[0]:
+                continue
+            for group in args.groups:
+                path = folder / group / case / str(seed) / "trace.json"
+                if path.exists():
+                    saved = json.loads(path.read_text())["config"]
+                    if args.profile == "v4":
+                        saved.update({k: cfg[k] for k in local_prices()})
+                    if saved != cfg:
+                        raise ValueError(f"Different config at {path}, use a separate --out")
+                    continue
+                jobs.append((group, case, seed, path))
+    pending = {job[0] for job in jobs}
+    print(f"{args.profile} {folder} pending={len(jobs)}", flush=True)
+    if args.dry_run:
+        for group,case,seed,_ in jobs:
+            print(group,case,seed)
+        return
     policies = {}
     for size in ("small", "large"):
-        if any(g == size or g not in ("small", "large") for g in args.groups):
+        if any(g == size or g not in ("small", "large") for g in pending):
             if size == "large" and cfg.get("large_base_url"):
                 policy = ChatPolicy(cfg[size], cfg["large_base_url"], cfg["context"])
             else:
                 if size == "small" and cfg.get("small_backend") == "vllm":
-                    policy = VllmPolicy(cfg[size], cfg["context"])
+                    policy = VllmPolicy(cfg[size], cfg["context"], cfg.get("max_output", 1),
+                                        args.gpu_memory_utilization)
                 else:
                     policy = Policy(cfg[size], "cuda:0", cfg["context"])
                 policy.choose("Choose A or B.", 2)  # exclude local cold initialization
             policies[size] = policy
-    for seed in args.seeds:
-        for case in cases:
-            for group in args.groups:
-                path = folder / group / case / str(seed) / "trace.json"
-                if path.exists():
-                    if json.loads(path.read_text())["config"] != cfg:
-                        raise ValueError(f"Different config at {path}, use a separate --out")
-                    continue
-                room = Room(case, zones[case], f"{group}-{seed}")
-                row = Episode(room, cfg, group, policies, seed).trace(case, group, seed)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(row, ensure_ascii=False, indent=2))
-                print(group, case, seed, row["stop"], len(row["events"]), len(row["calls"]), flush=True)
+    for group, case, seed, path in jobs:
+        print("start", group, case, seed, flush=True)
+        room = Room(case, zones[case], f"{group}-{seed}")
+        engine = TaskEpisode if args.profile == "v4" else AutonomousEpisode
+        episode = (engine(room, cfg, group, policies, seed, verbose=True) if autonomous
+                   else Episode(room, cfg, group, policies, seed))
+        row = episode.trace(case, group, seed)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".partial")
+        tmp.write_text(json.dumps(row, ensure_ascii=False, indent=2))
+        tmp.replace(path)
+        print(group, case, seed, row["stop"], len(row["events"]), len(row["calls"]), flush=True)
 
 
 if __name__ == "__main__":

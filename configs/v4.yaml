@@ -1,0 +1,18 @@
+prompt_version: 3
+small: Qwen4-35B-A3B-FP8
+small_backend: vllm
+large: deepseek-flash
+large_base_url: https://newapi.x-era.com/v1
+max_steps: 80
+max_calls: 100
+context: 4096
+max_reviews: 4
+period: 5
+max_output: 256
+recent: 6
+# Estimated CNY per million tokens. Only remote inference is charged.
+small_input: 0.0
+small_output: 0.0
+large_input: 0.5
+large_output: 1.0
+gpu_hour_cny: 0.0
