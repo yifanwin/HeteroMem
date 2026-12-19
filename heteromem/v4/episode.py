@@ -22,7 +22,7 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
-        self.leader = Leader(cfg.get("leader_policy", "v5")) if self.v5 and group in LEADERS else None
+        self.leader = Leader("reserve") if self.v5 and group in LEADERS else None
         self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
 
     def events_in_view(self):

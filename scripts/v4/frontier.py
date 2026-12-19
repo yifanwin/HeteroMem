@@ -88,36 +88,6 @@ def score(plan, folder):
     print(comparison)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["freeze", "local", "large", "rules", "score"])
-    parser.add_argument("--shard", nargs=2, type=int, default=(0, 1), metavar=("INDEX","COUNT"))
-    parser.add_argument("--version", choices=(3, 4, 5), type=int, default=VERSION)
-    parser.add_argument("--gpu-memory-utilization", type=float, default=.68)
-    args = parser.parse_args()
-    folder = BASE / f"v4b-frontier-v{args.version}"
-    manifest = folder / "plan.json"
-    if args.stage == "freeze":
-        cfg = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
-        cfg.update(profile="v4", suite="v4b", variant="frontier", frontier_version=args.version)
-        zones = json.loads((ROOT / "cases/v4b.json").read_text())
-        jobs = [(g,c,s) for s in range(3) for c in zones for g in ("small","mixed","large")]
-        folder.mkdir(parents=True, exist_ok=True)
-        with manifest.open("x") as f:
-            json.dump(dict(config=cfg, zones=zones, jobs=jobs,
-                           primary="native wins: mixed >= large and mixed > small",
-                           stop="win, blocked, call or step limit"), f, indent=2)
-        return
-    plan = json.loads(manifest.read_text())
-    if args.stage == "rules":
-        rules(plan, folder)
-        return
-    if args.stage == "score":
-        score(plan, folder)
-        return
-    run_batch(plan, folder, args.stage, args.shard, args.gpu_memory_utilization)
-
-
 def run_batch(plan, folder, stage, shard, utilization, remote_workers=10):
     cfg = plan["config"]
     jobs = []
@@ -151,5 +121,3 @@ def run_batch(plan, folder, stage, shard, utilization, remote_workers=10):
             job.result()
 
 
-if __name__ == "__main__":
-    main()
