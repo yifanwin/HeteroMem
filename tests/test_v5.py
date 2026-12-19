@@ -11,7 +11,7 @@ from heteromem.setup_bench import ROOT
 from heteromem.v3.protocol import Action
 from heteromem.v4.context import actor_view
 from heteromem.v4.episode import Episode
-from heteromem.v5 import GROUPS, Leader, Task, decode
+from heteromem.v5 import GROUPS, decode
 
 
 CASE = "420a410f"
@@ -68,7 +68,7 @@ class TestV5(unittest.TestCase):
     def test_ownership_and_invalid_replan(self):
         ep = episode()
         with self.assertRaises(ValueError):
-            decode(json.dumps(PLAN), {1: ("terminal_2", "investigate")}, ep)
+            decode(json.dumps(PLAN), {1:"terminal_2", 5:"calc_bigmul_8a0c"}, ep)
         ep.decisions = [{}] * 10
         ep.expert = Sequence("large", [PLAN, {}])
         self.assertEqual(ep.next_role(), "B")
@@ -91,7 +91,6 @@ class TestV5(unittest.TestCase):
 
     def test_reserve_gates_and_deadlock(self):
         ep = episode()
-        ep.leader = Leader("reserve")
         leader = ep.leader
         leader.history = [dict(after=6), dict(after=12)]
         leader.reports["B"] = "Need input"
@@ -116,54 +115,3 @@ class TestV5(unittest.TestCase):
         ep.book.events.pop()
         ep.calls.append({})
         self.assertEqual(leader.reason(ep), "difficulty")
-
-    def test_follow_filters_and_prioritizes_without_forcing(self):
-        ep = episode()
-        ep.leader = Leader("follow")
-        ep.apply("B", Action("investigate", "item_16_34b4"), {})
-        ep.apply("A", Action("investigate", "calc_inv_mod"), {})
-        _, choices = ep.leader.view(ep, "initial")
-        nodes = {n for n, op in choices.values()}
-        self.assertNotIn("item_16_34b4", nodes)
-        self.assertNotIn("calc_inv_mod", nodes)
-        ep.leader.tasks["A"] = Task("container_1", "Check lock", "investigate")
-        text = actor_view(ep, "A", "").messages[1]["content"]
-        self.assertIn("Assignment: investigate container_1", text)
-        self.assertEqual(json.loads(text.split("Assignment:")[-1].splitlines()[1])["node_id"], "container_1")
-        ep.actor = Sequence("small", [
-            dict(action="investigate", node_id="calc_bigmul", reason="Check prerequisite"),
-            dict(action="investigate", node_id="container_1")])
-        ep.apply("A", ep.call("A"), {})
-        self.assertEqual(ep.leader.reports["A"], "Check prerequisite")
-        ep.apply("A", ep.call("A"), {})
-        self.assertNotIn("A", ep.leader.reports)
-        self.assertIsNone(ep.leader.assignment("A"))
-
-    def test_v51_replay(self):
-        cfg = dict(CFG, leader_policy="v51", max_calls=8)
-        nodes = ["container_1", "num_base_convert_60f7", "terminal_2", "calc_inv_mod",
-                 "item_16_34b4", "calc_gcd", "calc_bigmul"]
-        workers = Sequence("small", [dict(action="investigate", node_id=n) for n in nodes])
-        plan = dict(PLAN, first="A", B=[0,"wait"])
-        ep = Episode(Room(CASE, ZONES, "v51-test"), cfg, "mixed",
-                     dict(small=workers, large=Sequence("large", [plan])), 0)
-        trace = ep.trace(CASE, "mixed", 0)
-        self.assertEqual(trace["plans"][0]["tasks"]["A"]["status"], "executed")
-        verify(trace, ZONES)
-
-    def test_failed_inputs_are_visible_on_retry(self):
-        ep = episode()
-        ep.leader = Leader("v51")
-        ep.apply("A", Action("investigate", "calc_bigmul"), {})
-        task = Task("calc_bigmul", "Produce the product", "tool_call")
-        ep.leader.tasks["A"] = task
-        ep.actor = Sequence("small", [dict(action="tool_call", node_id=task.node,
-                                          arguments=dict(a="P0", b="P7"))])
-        ep.apply("A", ep.call("A"), {})
-        self.assertEqual(task.status, "failed")
-        worker = actor_view(ep, "A", "").messages[1]["content"]
-        leader = ep.leader.view(ep, "difficulty")[0][1]["content"]
-        self.assertIn("Rejected on calc_bigmul", worker)
-        self.assertIn("Rejected calc_bigmul", leader)
-        for prompt in (worker, leader):
-            self.assertIn("'a': 'P0'", prompt)

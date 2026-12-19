@@ -79,7 +79,7 @@ def fact_line(book, ref, actor=True):
     return f"{ref} {f.role}/{f.node}.{f.port} {f.kind} {','.join(states)}={compact(f.value)}"
 
 
-def task_menu(ep, role, nodes, refs, public, focus=None):
+def task_menu(ep, role, nodes, refs, public):
     room, book, cfg = ep.room, ep.book, ep.cfg
     tasks = [t for n in nodes for t in tasks_for(book, n, refs, ep.since[role][n])]
     needs = missing_outputs(book, refs, ep.requests)
@@ -103,7 +103,6 @@ def task_menu(ep, role, nodes, refs, public, focus=None):
             else:
                 lines.append("Check sources before submitting.")
     after_submit = len(menu)
-    priority = []
     for task in sorted(tasks, key=lambda t: (t.state == "DONE", t.op != "investigate", t.node != room.goal)):
         n = task.node
         label = task.state + " " + task.event
@@ -113,8 +112,7 @@ def task_menu(ep, role, nodes, refs, public, focus=None):
             else:
                 item = room.visible[role][n]
                 lines.append(f"{label} {n} " + compact(item.get("description", "")))
-                target = priority if focus and (n, task.op) == (focus.node, focus.op) else menu
-                target.append(encode(dict(action="investigate", node_id=n)))
+                menu.append(encode(dict(action="investigate", node_id=n)))
             continue
         fields = [f + (" NEEDED" if (n,f) in needs else "") for f in task.outputs]
         lines.append(f"{label} {task.op} {n}({','.join(task.inputs)}) -> {','.join(fields)}")
@@ -129,6 +127,7 @@ def task_menu(ep, role, nodes, refs, public, focus=None):
         if any(t in nodes for t in targets):
             lines.append(f"{','.join(targets)} may need {n}.{field}")
     lines += ["Shared evidence:"] + [fact_line(book, r) for r in refs]
+    priority = []
     if ready:
         requested = set()
         if cfg.get("variant") == "demand":
@@ -141,22 +140,13 @@ def task_menu(ep, role, nodes, refs, public, focus=None):
                 if "answer" in args:
                     continue
                 line = encode(dict(action=op, node_id=n, arguments=args))
-                assigned = focus and (n, op) == (focus.node, focus.op)
-                target = priority if assigned or (n, frozenset(args)) in requested else menu
+                target = priority if (n, frozenset(args)) in requested else menu
                 target.append(line)
         if not candidates:
             menu.append('Operation format: {"action":"tool_call or use_item","node_id":"ID","arguments":{"port":"REF"}}')
     menu[after_submit:after_submit] = priority
     menu.insert(0, "Choose ONE JSON move. After supported submission, serve PENDING requests first."
                 if priority else "Choose ONE action JSON. Prioritize supported submission and NEW investigations.")
-    if focus:
-        available = priority or any(t.node == focus.node and t.op == focus.op
-                                    and t.state not in ("BLOCKED", "DONE") for t in tasks)
-        if focus.op == "submit_answer":
-            available = after_submit > 0
-        instruction = ("Prioritize this assignment after any supported submission." if available
-                       else "No ready assignment here. Request missing evidence or advance another task.")
-        menu[0] = f"Assignment: {focus.op} {focus.node}. {instruction} If switching, include a short reason in the action JSON."
     return tasks, needs, candidates, lines, menu
 
 
@@ -173,7 +163,6 @@ def actor_view(ep, role, advice):
         ranked.sort(key=lambda r: r not in pinned and book.facts[r].role != "*")
     system = ACTOR.replace("{role}", role)
     v5 = cfg.get("variant") == "v5"
-    focus = ep.leader.assignment(role) if v5 and ep.leader else None
     local_review = not v5 or ep.group == "expert"
     if not local_review:
         system = system.replace("Use expert review only for competing supported explanations. ", "")
@@ -191,9 +180,6 @@ def actor_view(ep, role, advice):
     header = [f"Goal: {room.goal}. Remaining actions/calls/reviews: {remaining}"]
     if v5 and ep.leader and ep.leader.tasks:
         header.append(ep.leader.briefing())
-    if focus and focus.status == "failed":
-        event = book.events[int(focus.event[1:])-1]
-        header.append(f"Rejected on {focus.node}: {event['refs']} {compact(event['error'], 120)}. Change inputs or report the missing source.")
     for note in (ep.corrections.get(role), ep.redirect.get(role), advice):
         if note:
             header.append(note)
@@ -216,7 +202,7 @@ def actor_view(ep, role, advice):
     while True:
         refs = ranked[:count]
         rng.shuffle(refs)
-        tasks, needs, candidates, local, menu = task_menu(ep, role, nodes, refs, public, focus)
+        tasks, needs, candidates, local, menu = task_menu(ep, role, nodes, refs, public)
         incoming, inbox = ep.channel.inbox(ep, role, refs) if ep.channel else ([], None)
         lines = header + incoming + local
         space = limit - len("\n".join(lines + menu))
