@@ -8,7 +8,7 @@ import yaml
 from heteromem.setup_bench import ROOT
 from .batch import run_batch, score, stats
 
-VERSION = "v5.2-a"
+VERSION = "v5.2-b"
 OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 
@@ -40,10 +40,14 @@ def team_scores(folder):
         assert len(plans) + sum(c["review"] for c in calls) <= cfg["max_reviews"]
         assert len(calls) <= cfg["max_calls"] and len(trace["events"]) <= cfg["max_steps"]
         rows.append(dict(group=group, case=case, seed=trace["seed"], **stats(trace, reference),
-                         plans=len(plans), valid_plans=sum(bool(p["tasks"]) for p in plans),
+                         plans=len(plans), valid_plans=sum("active" in p for p in plans),
                          exhausted_after=plans[-1]["after"] if plans and len(plans)==cfg["max_reviews"] else "",
                          assigned=len(tasks), attempted_tasks=sum(bool(t["attempts"]) for t in tasks),
                          delivered=sum(bool(t["delivery"]) for t in tasks),
+                         verified=sum(t["status"] == "verified" for t in tasks),
+                         withdrawn=sum(len(t["withdrawn"]) for t in tasks),
+                         **{key:sum(row[0] == key for p in plans for row in p.get("review", {}).values())
+                            for key in ("accept", "test", "revise")},
                          reused=sum(bool(t["delivery"]) and not t["attempts"] for t in tasks),
                          deviations=sum("deviation" in d for d in trace["decisions"]),
                          leader_tokens=sum(c["input"] + c["output"] for c in leaders),

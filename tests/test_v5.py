@@ -60,8 +60,8 @@ class TestV5(unittest.TestCase):
         self.assertEqual(len(trace["calls"]), 9)
         self.assertEqual(trace["stop"], "call_limit")
         self.assertEqual([c["role"] for c in trace["calls"][6:]], ["leader", "B", "C"])
-        self.assertEqual(trace["plans"][0]["tasks"]["B"]["status"], "executed")
-        self.assertIn("B executed", trace["calls"][-1]["prompt"][-1]["content"])
+        self.assertEqual(trace["plans"][0]["tasks"]["B"]["status"], "verified")
+        self.assertIn("B verified", trace["calls"][-1]["prompt"][-1]["content"])
         self.assertNotIn("Find the inputs", str(ep.book.facts))
         verify(trace, ZONES)
 
@@ -195,3 +195,91 @@ class TestV5(unittest.TestCase):
         for i in (1, 2):
             ep.apply("A", ep.call("A"), {"actor_call":i})
             self.assertEqual("A" in ep.leader.reports, i == 2)
+
+
+def staged_episode():
+    ep = episode()
+    ep.apply("B", Action("investigate", "calc_bigmul_8a0c"), {})
+    ep.apply("C", Action("investigate", "terminal_2"), {})
+    _, choices, refs = ep.leader.view(ep, "initial")
+    pick = next(k for k, (_,m,_) in choices.items() if m.node == "calc_bigmul_8a0c")
+    plan = dict(PLAN, assign={"A":{"pick":1}, "B":{"pick":pick}})
+    entry = dict(after=2)
+    ep.leader.update(plan, choices, refs, ep, entry)
+    ep.leader.history.append(entry)
+    ep.apply("B", Action("tool_call", "calc_bigmul_8a0c", dict(a="P5", b="P11")), {})
+    return ep
+
+
+class TestVerification(unittest.TestCase):
+    def test_trial_accept_and_partial_replan(self):
+        ep = staged_episode()
+        a, b = ep.leader.tasks.values()
+        self.assertEqual(b.status, "delivered")
+        _, choices, refs = ep.leader.view(ep, "difficulty")
+        pick = next(k for k, (_,_,out) in choices.items() if out == "hex_result")
+        update = dict(review={b.id:["test",b.delivery,"try at terminal"]},
+                      first="C",assign={"C":dict(pick=pick,must=dict(num2=b.delivery))})
+        entry = {}
+        ep.leader.update(update, choices, refs, ep, entry)
+        self.assertEqual(entry["active"], {"A":"T1","B":"T2","C":"T3"})
+        self.assertIs(a, ep.leader.tasks["A"])
+        self.assertIn("try at terminal", actor_view(ep,"C","").messages[1]["content"])
+        ep.leader.update(dict(review={b.id:["accept",b.event,"proceed"]}), choices, refs, ep, {})
+        self.assertEqual(b.status, "accepted")
+        self.assertEqual(ep.book.notes["E3.a"].state, "pending")
+        self.assertNotIn((b.node,"a"), ep.book.accepted)
+
+    def test_review_rejection_is_atomic(self):
+        ep = staged_episode()
+        _, choices, refs = ep.leader.view(ep, "difficulty")
+        a,b = ep.leader.tasks.values()
+        for change in (dict(review={b.id:["accept","E1","OK"]}),
+                       dict(review={b.id:["test","E3.wrong","inspect"]}),
+                       dict(review={"T7":["revise","-","unknown"]}),
+                       dict(review={b.id:["accept","E3","use"]},assign={"A":{"pick":1}},first="A"),
+                       dict(review={b.id:["revise","E3","remove"]},first="B")):
+            with self.assertRaises(ValueError):
+                ep.leader.update(change, choices, refs, ep, {})
+            self.assertEqual(ep.leader.tasks, {"A":a,"B":b})
+            self.assertEqual(b.status, "delivered")
+        ep.leader.update(dict(review={b.id:["revise","E3","wrong source"]}, first="A"),
+                         choices, refs, ep, {})
+        self.assertEqual(ep.leader.tasks, {"A":a})
+        self.assertEqual(b.status, "revised")
+
+    def test_withdrawal_reopens_only_dependencies(self):
+        ep = staged_episode()
+        a,b = ep.leader.tasks.values()
+        ep.book.reject(b.node, "a", "P5")
+        with self.assertRaises(ValueError):
+            b.check_review(["accept","E3.product","invalid"], ep.book)
+        ep.apply("C", Action("investigate", "calc_gcd"), {})
+        self.assertEqual(b.status,"withdrawn")
+        self.assertEqual(b.withdrawn, ["E3.product"])
+        self.assertIs(ep.leader.assignment("A"), a)
+        self.assertIs(ep.leader.assignment("B"), b)
+
+    def test_downstream_and_selected_delivery_are_separate(self):
+        ep = staged_episode()
+        b = ep.leader.tasks["B"]
+        ep.apply("B", Action("tool_call", b.node, dict(a="P2",b="P11")), {})
+        b.follow_evidence(ep.book, dict(id="E5",refs={"x":"E3.product"},changes={"E5.x":"confirmed"}))
+        self.assertEqual(b.delivery,"E3.product")
+        self.assertEqual(b.uses["E3.product"], {"E5.x":"confirmed"})
+        self.assertEqual(b.status, "delivered")
+        b.check_review(["test","E4.product","compare"], ep.book)
+        b.review(["test","E4.product","compare"])
+        self.assertEqual(b.delivery,"E4.product")
+        self.assertIn("E3.product", b.uses)
+
+    def test_reveal_and_native_submission(self):
+        t = Task("T1","box","use_item",["key"],"",{}, "Unlock", reveal="door")
+        e = dict(id="E1", refs=dict(key="P0"), result=dict(ok=True), published=[], error="")
+        t.record(e, [["A","other"]])
+        self.assertEqual(t.status,"mismatch")
+        t.record(dict(e,id="E2"), [["B","door"]])
+        self.assertEqual(t.status,"verified")
+        t = Task("T2","goal","submit_answer",["answer"],"",{}, "Submit")
+        self.assertEqual(t.outcome(dict(e, refs=dict(answer="P0"))), "failed")
+        self.assertEqual(t.outcome(dict(e, refs=dict(answer="P0"), result=dict(is_win=True))), "verified")

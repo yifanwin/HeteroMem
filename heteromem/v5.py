@@ -12,8 +12,9 @@ from .v4.tasks import Task as Mode, tasks_for
 LEADERS = ("small", "mixed", "large")
 GROUPS = ("independent", *LEADERS, "expert")
 
-LEADER = """Lead stations A/B/C to escape using only observed evidence. Identify bottlenecks and diagnose failures. Replace the whole plan. Assign at most one numbered operation per station. Omit idle stations. Each number binds the station, device, exact input mode and requested output. Optional must binds specific ports to IDs from Evidence only. Use hint for uncertain advice and intended use. Workers choose their own actions. Computation alone does not prove inputs correct. Choose first from assigned stations. JSON only, short text:
-{"goal":"stage goal","first":"B","assign":{"B":{"pick":5,"must":{"a":"P5"},"hint":"supply terminal"},"C":{"pick":9,"hint":"inspect"}}}"""
+LEADER = """Lead A/B/C to escape. Diagnose failures from public observations. Keep unmentioned tasks. Review up to 3 current task IDs and assign at most one numbered operation per station. A number fixes owner, device, input mode and output. Optional must binds ports to IDs from Evidence only. Optional reveal on use_item requires seeing a specific new device. Workers choose actions.
+Review delivered/test results: accept for planning only, test with downstream instructions, or revise to cancel with reason. Arithmetic alone does not verify inputs. Cite exact delivery or event, '-' for unattempted. Before replacing any unfinished task explicitly revise it. Verified and accepted tasks can be replaced directly. Choose first from assigned or retained workers. Omit review on first plan. Short JSON only:
+{"goal":"stage goal","review":{"T1":["test","E9.product","try at terminal"]},"first":"B","assign":{"B":{"pick":5,"must":{"a":"E9.product"},"hint":"verify"}}}"""
 
 
 class Leader:
@@ -56,9 +57,12 @@ class Leader:
             steps, calls = (20, 30) if used == 2 else (40, 60)
             if len(ep.book.events) < steps and len(ep.calls) < calls:
                 return ""
-        if self.tasks and all(t.status == "executed" for t in self.tasks.values()):
+        if self.tasks and all(t.delivery for t in self.tasks.values()) and any(
+                t.status in ("delivered", "verified") and int(t.event[1:]) > self.history[-1]["after"]
+                for t in self.tasks.values()):
             return "stage"
-        if self.reports or any(t.status in ("failed", "mismatch", "withdrawn") for t in self.tasks.values()):
+        if self.reports or any(t.status in ("mismatch", "withdrawn", "delivered") or
+                               (t.status == "failed" and len(t.attempts) >= 2) for t in self.tasks.values()):
             return "difficulty"
         recent = ep.decisions[-6:]
         if not any("event" in d and not ep.book.events[d["after"]]["error"] for d in recent):
@@ -82,6 +86,10 @@ class Leader:
             for eid in task.attempts[-2:]:
                 e = book.events[int(eid[1:])-1]
                 lines.append(f"{task.id} {eid} {e['refs']} " + compact(e["error"] or e["published"], 90))
+            if task.uses:
+                lines.append(f"{task.id} downstream " + compact(task.uses, 145))
+            if task.withdrawn:
+                lines.append(f"{task.id} withdrawn {task.withdrawn[-2:]}")
             if task.revealed:
                 lines.append(f"{task.id} revealed {task.revealed}")
         choices = {}
@@ -115,25 +123,50 @@ class Leader:
         return chat(LEADER, lines), choices, shown
 
     def update(self, data, choices, refs, ep, entry):
-        if not isinstance(data, dict) or not isinstance(data.get("goal"), str) or not data["goal"].strip():
-            raise ValueError("Expected a shared goal.")
-        tasks = assignments(data.get("assign"), choices, ep.book, refs, self.count)
-        first = data.get("first")
-        if not isinstance(first, str) or first not in tasks:
+        if not isinstance(data, dict):
+            raise ValueError("Expected a plan.")
+        goal = data.get("goal", self.goal)
+        reviews = data.get("review", {})
+        if not isinstance(goal, str) or not goal.strip() or not isinstance(reviews, dict) or len(reviews) > 3:
+            raise ValueError("Expected a goal and at most three reviews.")
+        tasks = assignments(data.get("assign", {}), choices, ep.book, refs, self.count)
+        current = {t.id: t for t in self.tasks.values()}
+        if not (tasks or reviews) or not reviews.keys() <= current.keys():
+            raise ValueError("Empty update or unknown task.")
+        for tid, row in reviews.items():
+            current[tid].check_review(row, ep.book)
+        retained = {}
+        for role, old in self.tasks.items():
+            action = reviews.get(old.id, [""])[0]
+            if action == "revise":
+                continue
+            if role not in tasks:
+                retained[role] = old
+            elif old.status not in ("accepted", "verified") and action != "accept":
+                raise ValueError(f"Review {old.id} before replacement.")
+        first = data.get("first", "")
+        if not isinstance(first, str) or ((tasks or first) and first not in (retained | tasks)):
             raise ValueError("First station needs an active assignment.")
-        self.goal, self.tasks = compact(data["goal"], 130), tasks
+
+        # Apply only after the whole update is valid, including the requested priority.
+        for tid, row in reviews.items():
+            current[tid].review(row)
+        self.tasks = retained | tasks
+        self.goal = compact(goal, 130)
         self.count += len(tasks)
-        self.reports.clear()
-        entry.update(goal=self.goal, first=first, tasks=tasks)
+        self.reports = {r: msg for r, msg in self.reports.items() if r in retained}
+        entry.update(goal=self.goal, first=first, tasks=tasks, review=reviews,
+                     active={r:t.id for r,t in self.tasks.items()})
         ep.waiting.difference_update(tasks)
-        ep.priority, ep.bonus = first, False
+        if first:
+            ep.priority, ep.bonus = first, False
 
     def plan(self, ep):
         reason = self.reason(ep)
         if not reason:
             return
         messages, choices, refs = self.view(ep, reason)
-        if not choices:
+        if not choices and not any(t.status in ("delivered", "test") for t in self.tasks.values()):
             return
         result = ep.expert.generate(messages, ep.cfg["max_output"])
         result.update(role="leader", review=False)
@@ -164,10 +197,16 @@ class Leader:
         elif action and action.action == "wait":
             self.reports[role] = "waiting"
         if e:
-            for t in self.tasks.values():
-                if t.delivery and (ep.book.withdrawn(t.delivery) or any(
-                        ep.book.blocked(t.node, k, r) for k, r in t.must.items())):
-                    t.status, t.delivery = "withdrawn", ""
+            for plan in self.history:
+                for owner, t in plan.get("tasks", {}).items():
+                    before = t.status
+                    t.follow_evidence(ep.book, e)
+                    if t.status == "withdrawn" and before != "withdrawn":
+                        d.setdefault("withdrawn_tasks", []).append(t.id)
+                        self.reports[owner] = f"{t.id} lost support at {e['id']}, recheck {t.node}"
+                    if t.delivery and any(e["changes"].get(k) == "conflicted"
+                                          for k in ep.book.lineage.get(t.delivery, [])):
+                        self.reports[owner] = f"{t.id} conflicting inputs at {e['id']}"
 
     def trace(self):
         return [dict(p, tasks={r: asdict(t) for r,t in p.get("tasks", {}).items()}) for p in self.history]
