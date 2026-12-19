@@ -14,7 +14,7 @@ from heteromem.setup_bench import ROOT
 from heteromem.v4.episode import Episode
 
 
-OUT = ROOT / 'outputs/qwen4-deepseek/v4b-talk/main'
+OUT = ROOT / 'outputs/qwen4-deepseek/v4b-talk/team'
 
 
 def freeze():
@@ -23,7 +23,7 @@ def freeze():
     pairs.insert(0, pairs.pop(pairs.index(("bdececa9", 0))))
     config = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
     plan = dict(config=dict(config, profile="v4", suite="v4b"), group="mixed",
-                arms=["base","dialogue","shared","routed","team"], pairs=pairs,
+                arms=["team"], pairs=pairs,
                 communication_version=2, primary="native win, paired by case and seed",
                 stop="native win, blocked, call or step limit")
     OUT.mkdir(exist_ok=True, parents=True)
@@ -103,7 +103,7 @@ def main():
     for i, (case, seed) in enumerate(plan['pairs']):
         if (args.pilot and i) or i % count != index:
             continue
-        for arm in plan['arms']:
+        for arm in ("team",):
             cfg = config_for(plan,arm)
             path = OUT / arm / 'mixed' / case / str(seed) / 'trace.json'
             if path.exists():
