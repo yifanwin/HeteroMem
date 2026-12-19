@@ -146,10 +146,9 @@ def main():
     parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS[:3]))
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
-    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3", "v4"), default="main")
-    parser.add_argument("--suite", choices=("v4b",), help="Use the revised 12 rooms with --profile v4")
-    parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32", "v33", "demand"),
-                        help="V3 variants or V4B demand-prioritized action menu")
+    parser.set_defaults(profile='v4')
+    parser.set_defaults(suite='v4b')
+    parser.set_defaults(variant='demand')
     parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX","COUNT"),
                         help="Run a zero-based slice of the fixed job list")
     parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
