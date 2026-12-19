@@ -17,25 +17,6 @@ from heteromem.v4.episode import Episode
 OUT = ROOT / 'outputs/qwen4-deepseek/v4b-talk/main'
 
 
-def freeze():
-    cases = json.loads((ROOT / "cases/v4b.json").read_text())
-    pairs = [(case, seed) for seed in range(3) for case in cases]
-    pairs.insert(0, pairs.pop(pairs.index(("bdececa9", 0))))
-    config = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
-    plan = dict(config=dict(config, profile="v4", suite="v4b"), group="mixed",
-                arms=["base","dialogue","shared","routed","team"], pairs=pairs,
-                communication_version=2, primary="native win, paired by case and seed",
-                stop="native win, blocked, call or step limit")
-    OUT.mkdir(exist_ok=True, parents=True)
-    with (OUT / "plan.json").open("x") as f:
-        json.dump(plan, f, indent=2)
-
-
-def config_for(plan, arm):
-    cfg = plan['config']
-    return cfg if arm == 'base' else dict(cfg,variant=arm,communication_version=plan["communication_version"])
-
-
 class LocalQueue:
     def __init__(self):
         self.pending = Queue()
@@ -72,57 +53,3 @@ class ReviewPolicy(ChatPolicy):
             return super().generate(prompt, limit)
 
 
-def run(job, policies, zones):
-    arm, case, seed, cfg, path = job
-    room = Room(case, zones[case], f'{arm}-{seed}')
-    trace = Episode(room, cfg, 'mixed', policies, seed).trace(case, 'mixed', seed)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.partial')
-    tmp.write_text(json.dumps(trace, ensure_ascii=False))
-    tmp.replace(path)
-    print(arm, case, seed, trace['stop'], len(trace['calls']), flush=True)
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--freeze', action='store_true')
-    parser.add_argument('--pilot', action='store_true')
-    parser.add_argument('--dry-run', action='store_true')
-    parser.add_argument('--shard', nargs=2, type=int, default=(0, 1))
-    args = parser.parse_args()
-    if args.freeze:
-        freeze()
-        return
-    index, count = args.shard
-    if not 0 <= index < count:
-        parser.error("Expected 0 <= shard index < count")
-    plan = json.loads((OUT / 'plan.json').read_text())
-    zones = json.loads((ROOT / 'cases/v4b.json').read_text())
-    config = plan['config']
-    jobs = []
-    for i, (case, seed) in enumerate(plan['pairs']):
-        if (args.pilot and i) or i % count != index:
-            continue
-        for arm in plan['arms']:
-            cfg = config_for(plan,arm)
-            path = OUT / arm / 'mixed' / case / str(seed) / 'trace.json'
-            if path.exists():
-                assert json.loads(path.read_text())['config'] == cfg
-            else:
-                jobs.append((arm, case, seed, cfg, path))
-    print('pending', len(jobs), flush=True)
-    if args.dry_run or not jobs:
-        return
-    workers = min(len(jobs), 50)
-    model = VllmPolicy(config['small'], config['context'], config['max_output'], .68, workers)
-    local = LocalQueue()
-    policies = dict(small=local, large=ReviewPolicy(config['large'], config['large_base_url'], config['context']))
-    with ThreadPoolExecutor(workers) as pool:
-        runs = [pool.submit(run, job, policies, zones) for job in jobs]
-        local.serve(model, runs, config['max_output'])
-        for job in runs:
-            job.result()
-
-
-if __name__ == '__main__':
-    main()
