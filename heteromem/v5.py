@@ -13,7 +13,7 @@ LEADERS = ("small", "mixed", "large")
 GROUPS = ("independent", *LEADERS, "expert")
 
 LEADER = """Lead A/B/C to escape using public observations. Return one short JSON object.
-Use "goal" (short text), "first" (one assigned or retained station) and "assign" (object keyed by station). Assign at most one operation per station. Each value needs an integer "pick" from that station's CURRENT menu; numbers change. Optional "hint" gives purpose. Workers choose actions.
+Use "goal" (short text) and "assign" (an ordered array of objects). Each object needs an integer "pick" from the CURRENT menu. A pick uniquely identifies its station. Use at most one pick per station. Put the most urgent pick first. Numbers change. Optional "hint" gives purpose. Workers choose actions.
 Omit "must" unless a specific input is necessary. If needed, map port names to single Evidence IDs from that pick's brackets. Candidates fit the port but may be wrong. Never bind a port without candidates. Avoid previously failed combinations. Optional "reveal" on use_item requires discovering that device.
 One invalid field rejects the entire update. Assign or review at least one task."""
 
@@ -151,7 +151,7 @@ class Leader:
         reviews = data.get("review", {})
         if not isinstance(goal, str) or not goal.strip() or not isinstance(reviews, dict) or len(reviews) > 3:
             raise ValueError("Expected a goal and at most three reviews.")
-        tasks = assignments(data.get("assign", {}), choices, ep.book, refs, self.count)
+        tasks = assignments(data.get("assign", []), choices, ep.book, refs, self.count)
         current = {t.id: t for t in self.tasks.values()}
         if not (tasks or reviews):
             raise ValueError("Empty update. Assign or review a listed task.")
@@ -168,7 +168,7 @@ class Leader:
                 retained[role] = old
             elif old.status not in ("accepted", "verified") and action != "accept":
                 raise ValueError(f"Review {old.id} before replacement.")
-        first = data.get("first", "")
+        first = data.get("first", next(iter(tasks), ""))
         if not isinstance(first, str) or ((tasks or first) and first not in (retained | tasks)):
             raise ValueError("First station needs an active assignment.")
 

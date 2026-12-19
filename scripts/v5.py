@@ -8,7 +8,7 @@ import yaml
 from heteromem.setup_bench import ROOT
 from .batch import run_batch, score, stats
 
-VERSION = "v5.3"
+VERSION = "v5.4"
 OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 
@@ -19,7 +19,8 @@ def freeze(folder):
     arms = dict(large="Flash leads Flash", small="Qwen leads Qwen",
                 mixed="Flash leads Qwen", independent="Qwen without a leader")
     jobs = [(group, c, s) for s in range(3) for c in zones for group in arms]
-    plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Native wins and complete handoff wins",
+    plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Mixed native wins > both large and small",
+                secondary="Remote cost and local inference time",
                 arms=arms)
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "plan.json").open("x") as f:

@@ -11,6 +11,7 @@ from heteromem.audit import verify
 from heteromem.environment import Room
 from heteromem.setup_bench import ROOT
 from heteromem.v3.protocol import Action
+from heteromem.v4 import numbered
 from heteromem.v4.context import actor_view
 from heteromem.v4.episode import Episode
 from heteromem.v5 import GROUPS
@@ -41,6 +42,40 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_ordered_assignments_bind_current_owner(self):
+        ep = episode()
+        _, choices, refs = ep.leader.view(ep, "initial")
+        picks = {r: k for k,(r,_,_) in choices.items()}
+        plan = dict(goal="Inspect", assign=[dict(pick=picks[r]) for r in "BA"])
+        ep.leader.update(plan, choices, refs, ep, {})
+        self.assertEqual(ep.priority, "B")
+        self.assertEqual(ep.leader.tasks["A"].node, choices[picks["A"]][1].node)
+        with self.assertRaisesRegex(ValueError, "one operation"):
+            assignments(plan["assign"] * 2, choices, ep.book, refs, 0)
+
+    def test_numbered_menu_is_local_and_rebuilt_after_inspection(self):
+        ep = episode()
+        _, moves = numbered.view(ep, "A")
+        self.assertTrue(all(a.node_id in ep.room.visible["A"] for a in moves))
+        move = numbered.decode('{"choice":1}', moves)
+        self.assertEqual(move.action, "investigate")
+        ep.apply("A", move, {})
+        self.assertNotIn(move, numbered.view(ep, "A")[1])
+        for bad in (0, -1, True, "1", len(moves)+1):
+            with self.assertRaises(ValueError):
+                numbered.decode(json.dumps(dict(choice=bad)), moves)
+        with self.assertRaises(ValueError):
+            numbered.decode('{"choice":1,"node_id":"E44"}', moves)
+
+    def test_numbered_choices_replay_and_manual_validation(self):
+        cfg = dict(CFG, leader_version="v5.4", max_calls=4)
+        actor = Sequence("small", [dict(choice=1)]*3 + [dict(action="investigate",node_id="E44")])
+        ep = Episode(Room(CASE, ZONES, "numbered"), cfg, "mixed", dict(small=actor,large=None), 0)
+        trace = ep.trace(CASE, "mixed", 0)
+        self.assertEqual(len(trace["events"]), 3)
+        self.assertIn("visible local", trace["calls"][-1]["error"])
+        verify(trace, ZONES)
+
     def test_paired_model_batches(self):
         with TemporaryDirectory() as tmp, patch("scripts.batch.run") as run, \
                 patch("scripts.batch.VllmPolicy") as local, patch("scripts.batch.ChatPolicy"), \
@@ -248,6 +283,17 @@ def staged_episode():
 
 
 class TestVerification(unittest.TestCase):
+    def test_numbered_evidence_visibility_and_withdrawal(self):
+        ep = staged_episode()
+        view, moves = numbered.view(ep, "C")
+        self.assertTrue(any("E3.product" in a.arguments.values() for a in moves))
+        for move in moves:
+            self.assertTrue(set(move.arguments.values()) <= set(view.refs))
+        ep.book.reject("calc_bigmul_8a0c", "a", "P5")
+        view, moves = numbered.view(ep, "C")
+        self.assertNotIn("E3.product", view.refs)
+        self.assertFalse(any("E3.product" in a.arguments.values() for a in moves))
+
     def test_review_menu_and_port_candidates(self):
         ep = staged_episode()
         messages, choices, refs = ep.leader.view(ep, "difficulty")

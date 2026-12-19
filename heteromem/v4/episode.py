@@ -8,7 +8,7 @@ from .communication import Channel, VARIANTS
 from .context import actor_view, encode, review_view
 from .review import Question, question, recommendation
 from .tasks import validate
-from . import frontier
+from . import frontier, numbered
 from ..v5 import LEADERS, Leader
 
 
@@ -22,6 +22,7 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
+        self.numbered = self.v5 and cfg.get("leader_version") == "v5.4"
         self.leader = Leader() if self.v5 and group in LEADERS else None
         self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
 
@@ -48,7 +49,9 @@ class Episode(AutonomousEpisode):
         return role
 
     def call(self, role, *, advice=""):
-        if self.cfg.get("variant") == "frontier":
+        if self.numbered:
+            view, moves = numbered.view(self, role)
+        elif self.cfg.get("variant") == "frontier":
             view = frontier.view(self, role, self.moves, advice)
         else:
             view = actor_view(self, role, advice)
@@ -61,7 +64,9 @@ class Episode(AutonomousEpisode):
             result["inbox"] = view.inbox
         self.calls.append(result)
         try:
-            if self.cfg.get("variant") == "frontier":
+            if self.numbered:
+                action = numbered.decode(result["raw"], moves)
+            elif self.cfg.get("variant") == "frontier":
                 action = frontier.decode(self, role, result["raw"])
             else:
                 action = parse(result["raw"])

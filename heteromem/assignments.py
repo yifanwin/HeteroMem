@@ -129,14 +129,22 @@ def required_options(mode, book, refs):
 
 
 def assignments(rows, choices, book, refs, offset):
-    if not isinstance(rows, dict):
-        raise ValueError("Expected assign by station.")
+    if isinstance(rows, list):
+        entries = ((None, row) for row in rows)
+    elif isinstance(rows, dict):
+        entries = rows.items()
+    else:
+        raise ValueError("Expected a list of assignments.")
     tasks = {}
-    for role, row in rows.items():
+    for role, row in entries:
         pick = row.get("pick") if isinstance(row, dict) else None
         if type(pick) is not int or pick not in choices:
             raise ValueError("Unknown operation.")
         owner, mode, output = choices[pick]
+        if role is None:
+            role = owner
+        if role in tasks:
+            raise ValueError(f"Choose just one operation for {role}.")
         hint, must = row.get("hint", ""), row.get("must", {})
         if owner != role:
             raise ValueError(f"Pick {pick} belonged to {owner}, not {role}. Recheck current numbers.")
