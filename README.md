@@ -35,6 +35,23 @@ python -m heteromem.evaluation "$out"
 python scripts/replay.py --v4 "$out"
 ```
 
+### V4B 按请求排列动作
+
+[配对实验记录](reports/delivery/v4/请求优先实验.md) · [配对明细](outputs/qwen4-deepseek/v4b-demand/paired.csv)
+
+保留上面的 V4B 混合组作对照。按前述步骤准备模型、参考数据和空闲卡。实验组使用单独目录，最后一条命令读取两组同关同排列的轨迹。
+
+```bash
+out=outputs/qwen4-deepseek/v4b-demand
+args=(--profile v4 --suite v4b --variant demand --groups mixed)
+python -m heteromem.runner "${args[@]}" --dry-run
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m heteromem.runner "${args[@]}" --gpu-memory-utilization 0.68
+python -m heteromem.audit "$out"
+python -m heteromem.evaluation "$out"
+python scripts/replay.py --v4 "$out"
+python -m scripts.v4.demand
+```
+
 ## V4 分层记忆与按需复核
 
 [实现与验证记录](reports/delivery/v4/实现与验证.md) · [三组小规模配对验证](reports/delivery/v4/三组小规模配对验证.md) · [P0 专家与记忆验证](reports/delivery/v4/P0验证.md) · [固定分区](cases/v4.json) · [配置](configs/v4.yaml)

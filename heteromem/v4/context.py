@@ -100,6 +100,7 @@ def task_menu(ep, role, nodes, refs, public):
                 menu.append(encode(dict(action="submit_answer", node_id=room.goal, arguments=args)))
             else:
                 lines.append("Check sources before submitting.")
+    after_submit = len(menu)
     for task in sorted(tasks, key=lambda t: (t.state == "DONE", t.op != "investigate", t.node != room.goal)):
         n = task.node
         label = task.state + " " + task.event
@@ -124,14 +125,26 @@ def task_menu(ep, role, nodes, refs, public):
         if any(t in nodes for t in targets):
             lines.append(f"{','.join(targets)} may need {n}.{field}")
     lines += ["Shared evidence:"] + [fact_line(book, r) for r in refs]
+    priority = []
     if ready:
+        requested = set()
+        if cfg.get("variant") == "demand":
+            requested = {(t.node, frozenset(t.inputs))
+                         for t in tasks for field in t.outputs if (role, t.node, field) in ep.requests}
         menu.append("For inspected devices only, use the operations below or other allowed ID combinations.")
         for n, rows in candidates.items():
             op = "tool_call" if "inputs" in book.interfaces[n] else "use_item"
-            menu.extend(encode(dict(action=op, node_id=n, arguments=a)) for a in rows if "answer" not in a)
+            for args in rows:
+                if "answer" in args:
+                    continue
+                line = encode(dict(action=op, node_id=n, arguments=args))
+                target = priority if (n, frozenset(args)) in requested else menu
+                target.append(line)
         if not candidates:
             menu.append('Operation format: {"action":"tool_call or use_item","node_id":"ID","arguments":{"port":"REF"}}')
-    menu.insert(0, "Choose ONE action JSON. Prioritize supported submission and NEW investigations.")
+    menu[after_submit:after_submit] = priority
+    menu.insert(0, "Choose ONE JSON move. After supported submission, serve PENDING requests first."
+                if priority else "Choose ONE action JSON. Prioritize supported submission and NEW investigations.")
     return tasks, needs, candidates, lines, menu
 
 

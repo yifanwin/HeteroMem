@@ -42,6 +42,23 @@ def episode(group="mixed", **overrides):
 
 
 class TestV4(unittest.TestCase):
+    def test_demand_moves_only_requested_actions(self):
+        ep = episode()
+        ep.book.record("A", A, "investigate", {}, {}, ep.room.act("A", A, "investigate", {}))
+        ep.requests["A", A, "hex"] = "B"
+        base = actor_view(ep, "A", "")
+        ep.cfg["variant"] = "demand"
+        focused = actor_view(ep, "A", "")
+        self.assertEqual((base.refs, base.candidates), (focused.refs, focused.candidates))
+        before, after = (v.messages[1]["content"] for v in (base, focused))
+        self.assertEqual(len(before), len(after))
+        self.assertLess(before.index('"action":"investigate"'), before.index('"action":"tool_call"'))
+        self.assertLess(after.index('"action":"tool_call"'), after.index('"action":"investigate"'))
+        ep.requests.clear()
+        normal = actor_view(ep, "A", "")
+        ep.cfg.pop("variant")
+        self.assertEqual(normal, actor_view(ep, "A", ""))
+
     @patch.dict("os.environ", DEEPSEEK_API_KEY="stub")
     @patch("heteromem.model.urlopen")
     def test_roles_reach_chat_backend(self, request):
