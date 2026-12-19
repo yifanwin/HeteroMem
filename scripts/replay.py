@@ -74,6 +74,7 @@ pre{font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:any
 <div class="bar row" style="margin-top:15px"><button id="prev">上一步</button><input class="grow" type="range" id="range" min="1"><button id="next">下一步</button><span id="count"></span></div>
 <div class="grid"><nav id="events"></nav><article>
 <h1 id="title"></h1><div id="legend"></div><div id="votes"></div>
+<details hidden open id="leader"><summary id="phase"></summary><pre id="plan"></pre></details>
 <details hidden open id="planner"><summary>任务状态与提交依据</summary><pre id="guidance"></pre></details>
 <details hidden id="hints"><summary id="hintTitle"></summary><pre id="combos"></pre></details>
 <h2>输入引用 · 点击追溯来源</h2><div class="row" id="refs"></div><pre id="args"></pre>
@@ -97,11 +98,12 @@ function timeline(row){
 function add(c){el('list').add(new Option(c.name,cases.indexOf(c)))}
 function load(k){
  const c=cases[k];t=timeline(c.row);el('list').value=k;el('range').max=t.events.length;
- put('meta',[t.case,(t.config||{}).variant||t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
+ put('meta',[t.case,t.config.variant==='v5'?'V5 · '+t.group:t.config.variant||t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
  el('events').replaceChildren();
  t.events.forEach((e,j)=>{
  const b=document.createElement('button'); b.onclick=()=>draw(j);
  const m=(t.messages||[]).filter(x=>x.turn===j+1).map(x=>x.id);
+ if((t.plans||[]).some(p=>p.call+1===t.decisions[j].actor_call))m.push('队长');
  b.textContent=e.id+(m.length?' · '+m.join(','):'')+'   '+e.role+'  '+(e.node||action[e.op])+(e.result.is_win?' ✓':t.decisions.some(d=>d.review&&(d.turn===j||(d.after===j&&d.choice<(d.options||[]).length)))?' ★':'');
  el('events').append(b)});
  draw(c.start-1)
@@ -115,6 +117,13 @@ function draw(j){
  put('title',e.role+' 区  /  '+action[e.op]+'  ·  '+e.node);
  put('legend','目标 '+t.goal+'   ·   '+(e.result.is_win?'原生提交成功':e.error?'显式错误':'本步无显式错误'));
  const c=d&&t.calls[d.actor_call-1],r=d&&d.review&&t.calls[d.expert_call-1];
+ const p=(t.plans||[]).filter(x=>x.call<d.actor_call).pop(),leader=p&&t.calls[p.call-1];
+ el('leader').hidden=!p;
+ if(p){
+   put('phase','团队调用 #'+p.call+' · 队长规划 · '+p.trigger+(leader.error?' · 计划被拒':''));
+   const lines=c.prompt[1].content.split('\\n').filter(s=>/^(Team plan|[ABC] (pending|executed|failed|withdrawn) )/.test(s));
+   put('plan',lines.join('\\n')||leader.error);
+ }
  const final=d&&t.calls[(d.final_call||d.actor_call)-1], hints=final&&final.candidates;
  el('planner').hidden=!(final&&(final.guidance||final.tasks));
  if(final&&final.tasks)put('guidance',final.tasks);
@@ -144,13 +153,13 @@ function draw(j){
  for(const [p,v] of Object.entries(e.refs)){
  let b=document.createElement('button');b.textContent=p+' ← '+v;b.disabled=v[0]!=='E';b.onclick=()=>draw(t.events.findIndex(x=>x.id===v.split('.')[0]));el('refs').append(b)}
  put('args',Object.keys(e.args).length?e.args:'无输入参数');put('output',e.result);put('changes',Object.keys(e.changes).length?e.changes:'无变化');
- el('review').hidden=!ds.length;put('raw',ds.map(v=>({decision:v,actor:t.calls[v.actor_call-1],expert:t.calls[v.expert_call-1],final:t.calls[v.final_call-1]})))
+ el('review').hidden=!ds.length;put('raw',ds.map(v=>({decision:v,leader,actor:t.calls[v.actor_call-1],expert:t.calls[v.expert_call-1],final:t.calls[v.final_call-1]})))
 }
 cases.forEach(add);el('list').onchange=e=>load(+e.target.value);el('range').oninput=e=>draw(+e.target.value-1);
 el('prev').onclick=()=>draw(i-1);el('next').onclick=()=>draw(i+1);document.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')draw(i-1);if(e.key==='ArrowRight')draw(i+1)};
 el('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const row=JSON.parse(await f.text());cases.push({name:row.group+' '+row.case+' / '+row.seed,row,start:1});add(cases[cases.length-1]);load(cases.length-1)};
 const query=new URLSearchParams(location.search);
-const pos=cases.findIndex(c=>c.row.case===query.get('case')&&String(c.row.seed)===query.get('seed'));
+const pos=cases.findIndex(c=>c.row.case===query.get('case')&&String(c.row.seed)===query.get('seed')&&(!query.has('group')||query.get('group')===c.row.group));
 load(Math.max(0,pos));
 if(pos>=0&&query.has('turn'))draw(Number(query.get('turn'))-1);
 </script></html>"""

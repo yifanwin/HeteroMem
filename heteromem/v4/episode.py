@@ -9,6 +9,7 @@ from .context import actor_view, encode, review_view
 from .review import Question, question, recommendation
 from .tasks import validate
 from . import frontier
+from ..v5 import LEADERS, Leader
 
 
 class Episode(AutonomousEpisode):
@@ -20,12 +21,16 @@ class Episode(AutonomousEpisode):
         self.bonus = False
         self.request_log = []
         variant = cfg.get("variant")
+        self.v5 = variant == "v5"
+        self.leader = Leader() if self.v5 and group in LEADERS else None
         self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
 
     def events_in_view(self):
         return self.book.events[-self.cfg["recent"]:] if self.group == "recent" else self.book.events
 
     def next_role(self):
+        if self.leader:
+            self.leader.plan(self)
         if self.cfg.get("variant") == "frontier":
             role, self.moves = frontier.schedule(self)
             return role
@@ -59,6 +64,8 @@ class Episode(AutonomousEpisode):
             else:
                 action = parse(result["raw"])
             validate(action, role, self.room, self.book, view.refs)
+            if self.v5 and self.group != "expert" and action.action == "request_expert":
+                raise ValueError("No local reviewer. Report a blocker using wait.")
             if advice and action.action == "request_expert":
                 raise ValueError("Choose a final action after review.")
         except ValueError as exc:
@@ -68,6 +75,8 @@ class Episode(AutonomousEpisode):
         return action
 
     def review(self, proposal, d):
+        if self.v5 and self.group != "expert":
+            return proposal
         if self.cfg.get("variant") == "frontier":
             focus = frontier.review_view(self, proposal, d)
             if not focus:
@@ -76,6 +85,8 @@ class Episode(AutonomousEpisode):
         else:
             focus = None
             q = question(self, proposal, d)
+        if self.v5 and q and q.reason in ("cycle", "bottleneck"):
+            return proposal
         if not q:
             if proposal and proposal.action == "request_expert" and not d["suppressed"]:
                 d.update(trigger="request", suppressed="need_evidence_or_alternatives")
@@ -116,6 +127,8 @@ class Episode(AutonomousEpisode):
                 self.channel.send(self, role, action, d)
         pending = dict(self.requests)
         super().apply(role, action, d)
+        if self.leader:
+            self.leader.observe(self, role, action, d)
         if action and action.action == "request_expert":
             self.corrections[role] = f"Review unavailable ({d['suppressed']}). Check evidence or switch tasks."
         for key, senders in self.requests.items():
@@ -147,6 +160,8 @@ class Episode(AutonomousEpisode):
     def trace(self, case, group, seed):
         trace = super().trace(case, group, seed)
         trace["requests"] = self.request_log
+        if self.leader:
+            trace["plans"] = self.leader.trace()
         if self.channel:
             trace.update(self.channel.trace())
         return trace

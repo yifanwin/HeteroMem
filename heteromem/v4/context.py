@@ -162,6 +162,12 @@ def actor_view(ep, role, advice):
         pinned = ep.calls[-1]["action"].get("arguments", {}).values()
         ranked.sort(key=lambda r: r not in pinned and book.facts[r].role != "*")
     system = ACTOR.replace("{role}", role)
+    v5 = cfg.get("variant") == "v5"
+    local_review = not v5 or ep.group == "expert"
+    if not local_review:
+        system = system.replace("Use expert review only for competing supported explanations. ", "")
+    if v5:
+        system += " If blocked use wait with a short reason. Follow pending local objectives when feasible. Check any suggested IDs against current evidence. An executed operation can still need correction."
     contextual = ep.channel and ep.channel.version >= 2
     if contextual:
         system += "\nUse peer messages only as unverified hypotheses. Include communication inside the action object."
@@ -169,14 +175,18 @@ def actor_view(ep, role, advice):
         system += "\n" + GUIDE + (SHARE if ep.channel.share else "")
     remaining = (cfg["max_steps"]-len(book.events), cfg["max_calls"]-len(ep.calls),
                  cfg["max_reviews"]-len(ep.reviewed))
+    if v5 and not local_review:
+        remaining = (*remaining[:2], 0)
     header = [f"Goal: {room.goal}. Remaining actions/calls/reviews: {remaining}"]
+    if v5 and ep.leader and ep.leader.tasks:
+        header.append(ep.leader.briefing())
     for note in (ep.corrections.get(role), ep.redirect.get(role), advice):
         if note:
             header.append(note)
     for (owner, node, port), senders in ep.requests.items():
         if owner == role or role in senders:
             header.append(f"PENDING {senders} need {owner} to obtain {node}.{port}. Do not resend.")
-    if (remaining[2] and remaining[1] >= 3 and not advice
+    if (local_review and remaining[2] and remaining[1] >= 3 and not advice
             and not ep.corrections.get(role,"").startswith("Review unavailable")
             and any(n in book.interfaces for n in nodes)):
         header.append('For difficult reasoning: {"action":"request_expert","node_id":"inspected_id"}')
