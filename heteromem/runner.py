@@ -145,15 +145,24 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3"), default="main")
+    parser.add_argument("--variant", choices=("a", "b", "c", "d"),
+                        help="V3.1 ablation: scheduling, port hints, both, both plus team review")
+    parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--gpu-memory-utilization", type=float)
     args = parser.parse_args()
     autonomous = args.profile == "v3"
+    if args.variant and not autonomous:
+        parser.error("--variant requires --profile v3")
+    if args.paired and (not args.cases or len(args.cases) != len(args.seeds)):
+        parser.error("--paired needs one seed per case")
     config = args.config or ROOT / "configs" / ("v3.yaml" if autonomous else "experiment.yaml")
     cfg = yaml.safe_load(config.read_text())
     if autonomous:
         cfg["profile"] = "v3"
+        if args.variant:
+            cfg["variant"] = args.variant
     elif args.profile != "main":
         cfg.update(refresh=True, grounded=args.profile in ("grounded", "v2"))
     if args.profile == "v2":
@@ -162,13 +171,14 @@ def main():
     base = ROOT / "outputs"
     if cfg.get("large_base_url"):
         base /= "qwen4-deepseek"
-    folder = args.out or (base / "transfer" if transfer else base) / args.profile
+    name = Path("v3.1") / args.variant if args.variant else Path(args.profile)
+    folder = args.out or (base / "transfer" if transfer else base) / name
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())
     cases = list(zones) if transfer else args.cases or list(zones)[1:]
     jobs = []
-    for seed in args.seeds:
-        for case in cases:
+    for i, seed in enumerate(args.seeds):
+        for case in ([cases[i]] if args.paired else cases):
             for group in args.groups:
                 path = folder / group / case / str(seed) / "trace.json"
                 if path.exists():

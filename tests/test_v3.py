@@ -15,7 +15,8 @@ from heteromem.reference import DEV
 from heteromem.setup_bench import ROOT
 from heteromem.v3.context import view
 from heteromem.v3.episode import Episode
-from heteromem.v3.protocol import Action, check
+from heteromem.v3.protocol import Action, check, port_options
+from heteromem.v3.recovery import cycle, parse_plan
 
 
 CONFIG = dict(yaml.safe_load((ROOT / "configs/v3.yaml").read_text()), profile="v3")
@@ -136,6 +137,70 @@ class Autonomous(unittest.TestCase):
         self.assertEqual(ep.play(), "blocked")
         self.assertEqual(len(ep.calls), 4)
         self.assertTrue(ep.decisions[-1]["idle"])
+
+    def test_port_hints_follow_rejections_and_sources(self):
+        book = Notebook(["5", "7"])
+        node = "zlib_deflate"
+        info = {"inputs": [dict(name="a", type="Big_Int", upstream_from="x.v"),
+                           dict(name="b", type="Big_Int", init_value="7")]}
+        book.interfaces[node] = info
+        book.record("B", "x", "investigate", {}, {}, {"content":{"v":"5"}})
+        book.reject(node, "b", "E1.v")
+        inputs = port_options(node, info, book, list(book.facts))
+        self.assertEqual(inputs, {"a":["E1.v"], "b":["P1"]})
+        prompt, refs = view(self.room, book, "A", 1, dict(CONFIG, variant="b"), False, (10,10,1))
+        self.assertIn('"arguments":{"a":"E1.v","b":"P1"}', prompt)
+        self.assertNotIn("type-compatible IDs", prompt)
+        check(Action("tool_call", node, {"a":"E1.v","b":"P1"}), "A", self.room, book, refs)
+        book.reject(node, "a", "E1.v")
+        prompt, _ = view(self.room, book, "A", 0, dict(CONFIG, variant="b"), False, (10,10,0))
+        self.assertIn("zlib_deflate.a missing: x.v", prompt)
+        self.assertNotIn('"action":"tool_call"', prompt)
+
+    def test_pending_request_keeps_independent_work_and_finds_cycle(self):
+        ep = Episode(self.room, dict(CONFIG, variant="a"), "small", {"small": None}, 0)
+        for role, node in [("A","zlib_deflate"), ("B","text_xor_hex")]:
+            ep.apply(role, Action("investigate", node), {})
+        d = dict(retrieved=list(ep.book.facts))
+        ep.apply("A", Action("request_evidence", "text_xor_hex", {}, "B", "hex"), d)
+        self.assertNotIn("A", ep.waiting)
+        self.assertEqual(ep.next_role(), "B")
+        self.assertFalse(cycle(ep.requests))
+        ep.apply("B", Action("request_evidence", "zlib_deflate", {}, "A", "hex"), d)
+        self.assertTrue(cycle(ep.requests))
+        ep.apply("A", Action("tool_call", "zlib_deflate", {"text":"P1"}), {})
+        self.assertFalse(cycle(ep.requests))
+        self.assertEqual(len(ep.requests), 1)
+
+    def test_recovery_is_bounded_without_feedback(self):
+        for variant, expected in [("a",6), ("b",2), ("c",6)]:
+            room = Room(DEV, ZONE, "wait-" + variant)
+            ep = Episode(room, dict(CONFIG, variant=variant), "small",
+                         {"small":Script("small", [dict(action="wait")]*6)}, 0)
+            self.assertEqual(ep.play(), "blocked")
+            self.assertEqual(len(ep.calls), expected)
+            self.assertEqual(sum(d.get("restart", False) for d in ep.decisions), int(variant != "b"))
+
+    def test_replan_routes_once_and_actor_still_decides(self):
+        plan = dict(action="replan", target_agent="B", node_id="NEW", objective="Inspect a new tool")
+        ops = [dict(action="wait")]*5 + [dict(action="investigate", node_id="text_xor_hex")]
+        policies = {"small":Script("small", ops), "large":Script("large", [plan])}
+        ep = Episode(self.room, dict(CONFIG, variant="d", max_calls=7), "mixed", policies, 0)
+        trace = ep.trace(DEV, "mixed", 0)
+        d = trace["decisions"][-1]
+        self.assertEqual((d["trigger"], d["proposer"], d["role"]), ("deadlock","A","B"))
+        self.assertEqual((len(ep.reviewed),len(ep.calls),len(ep.book.events)), (1,7,1))
+        self.assertNotIn("text_xor_hex", ep.calls[5]["prompt"])
+        self.assertEqual(ep.book.events[0]["role"], "B")
+        verify(json.loads(json.dumps(trace)), ZONE)
+        with self.assertRaisesRegex(ValueError, "Unknown team target"):
+            parse_plan(json.dumps(dict(plan,node_id="hidden")), {"B":["NEW"]})
+
+    def test_replan_respects_last_call(self):
+        policies = {"small":Script("small", [dict(action="wait")]*5), "large":Script("large", [])}
+        ep = Episode(self.room, dict(CONFIG, variant="d", max_calls=5), "mixed", policies, 0)
+        self.assertEqual(ep.play(), "call_limit")
+        self.assertFalse(ep.reviewed)
 
     def test_scoring_distinguishes_retrieval_from_choice(self):
         book = Notebook(["other"])

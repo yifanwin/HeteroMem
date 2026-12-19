@@ -33,6 +33,24 @@ python -m heteromem.audit outputs/qwen4-deepseek/v3
 
 开发关使用 `--cases 091c541b --seeds 0 --groups mixed large --out outputs/qwen4-deepseek/v3-dev`。有两条开发轨迹后，执行 `python scripts/replay.py --v3`，生成的 `v3-dev/Replay.html` 可打开任意 V3 轨迹。每一轮展示区域提议、独立复核和最终动作，事件 E 编号仅在实际操作环境时增长。
 
+### V3.1 停滞恢复实验
+
+[实验记录](reports/delivery/V3.1停滞恢复.md)比较 A 调度、B 端口提示、C 两项合并、D 加团队重规划。沿用 V3 的 `mixed` 设置，四张卡按 A–D 排列。先用 `pilot` 跑 3 个指定关卡和排列，结束后将 `mode` 改为 `v31` 运行全部 36 个组合。配置相同的诊断局会跳过。按实时负载替换卡号。
+
+```bash
+nvidia-smi
+free -h
+mode=pilot
+systemd-run --user --collect --unit="heteromem-$mode-mixed" --working-directory="$PWD" \
+  --setenv=NO_PROXY=newapi.x-era.com --setenv=no_proxy=newapi.x-era.com \
+  --setenv=LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" /bin/bash scripts/run_v3.sh "$mode" 2 3 0 6
+out=outputs/qwen4-deepseek/v3.1
+tail -n 3 "$out"/logs/*.log
+find "$out" -name trace.json | wc -l
+```
+
+每个版本输出到 `$out/{a,b,c,d}/mixed/关卡/排列/trace.json`。脚本结束时自动评分、原生回放，再与原 V3 的混合轨迹配对。只重算配对表时在项目根目录用 `.venv/bin/python -m scripts.compare_v31 --pilot` 或 `.venv/bin/python -m scripts.compare_v31`，分别生成 `pilot_*.csv` 和 `paired_*.csv`。单独运行某个版本时给 `--profile v3 --groups mixed` 添加 `--variant a`、`b`、`c` 或 `d`。诊断配对表生成后用 `.venv/bin/python scripts/replay.py --v31` 生成含原版对照的 `$out/Replay.html`。
+
 ## 直接查看第二版交付数据
 
 解压第二版交付包，在浏览器打开 `reports/delivery/v2/Replay.html`。无需服务。用左右键切换事件，点输入引用追溯来源。下拉列表包含开发演示、两组前后对照和预算失败案例，也可导入任意一局 `trace.json`。第 1–10 页为主讲，第 11–12 页为补充，讲稿在 PPT 备注区。提交前在报告 TeX 末尾和 PPT 封面补真实署名、班级与分工。

@@ -2,8 +2,14 @@
 # One worker per group. Finished episodes are skipped on restart.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mode=v3
+if [[ ${1:-} == v31 || ${1:-} == pilot ]]; then
+    mode=$1
+    shift
+fi
 if [[ $# != 4 ]]; then
     echo "Usage: bash scripts/run_v3.sh GPU_SMALL GPU_MIXED GPU_RECENT GPU_PERIODIC" >&2
+    echo "       bash scripts/run_v3.sh {pilot|v31} GPU_A GPU_B GPU_C GPU_D" >&2
     exit 2
 fi
 source .venv/bin/activate
@@ -13,20 +19,30 @@ export TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton" VLLM_CACHE_ROOT="$XDG_CACHE_HOM
 export PYTHONDONTWRITEBYTECODE=1 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2
 
 out=outputs/qwen4-deepseek/v3
+groups=(small mixed recent periodic large)
+if [[ $mode != v3 ]]; then
+    out=outputs/qwen4-deepseek/v3.1
+    groups=(a b c d)
+fi
 mkdir -p "$out/logs"
 exec >> "$out/logs/batch.log" 2>&1
 date -Is
 timeout 10s nvidia-smi --query-gpu=index,memory.used,memory.free,utilization.gpu --format=csv
 timeout 5s free -h
-groups=(small mixed recent periodic large)
 gpus=("$@" "")
 pids=()
 for i in "${!groups[@]}"; do
     group=${groups[$i]}
     gpu=${gpus[$i]}
+    args=(--groups "$group" --out "$out")
+    if [[ $mode != v3 ]]; then
+        args=(--variant "$group" --groups mixed --out "$out/$group")
+        if [[ $mode == pilot ]]; then
+            args+=(--paired --cases 148a2d02 041d7853 229db497 --seeds 1 0 2)
+        fi
+    fi
     CUDA_VISIBLE_DEVICES="$gpu" timeout -k 60s 12h python -u -m heteromem.runner \
-        --profile v3 --groups "$group" --seeds 0 1 2 --gpu-memory-utilization 0.68 \
-        --out "$out" >> "$out/logs/$group.log" 2>&1 &
+        --profile v3 --gpu-memory-utilization 0.68 "${args[@]}" >> "$out/logs/$group.log" 2>&1 &
     pids+=("$!")
     echo "start $group gpu=${gpu:-API} pid=$!"
 done
@@ -39,11 +55,26 @@ for i in "${!pids[@]}"; do
         status=1
     fi
 done
-if ! compgen -G "$out/*/*/*/trace.json" > /dev/null; then
-    echo "No finished episodes. Check the group logs."
-    exit 1
+folders=("$out")
+if [[ $mode != v3 ]]; then
+    folders=("$out"/{a,b,c,d})
 fi
-timeout 180s python -m heteromem.evaluation "$out"
-timeout 600s python -m heteromem.audit "$out"
+for folder in "${folders[@]}"; do
+    if ! compgen -G "$folder/*/*/*/trace.json" > /dev/null; then
+        echo "No finished episodes in $folder. Check the group logs."
+        status=1
+        continue
+    fi
+    echo "Evaluating $folder"
+    timeout 180s python -m heteromem.evaluation "$folder"
+    timeout 600s python -m heteromem.audit "$folder"
+done
+if [[ $mode != v3 && $status == 0 ]]; then
+    if [[ $mode == pilot ]]; then
+        timeout 60s python -m scripts.compare_v31 --pilot
+    else
+        timeout 60s python -m scripts.compare_v31
+    fi
+fi
 date -Is
 exit "$status"

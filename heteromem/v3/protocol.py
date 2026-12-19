@@ -38,6 +38,36 @@ def parse(raw: str) -> Action:
     return Action(op, node, args)
 
 
+def port_error(node, port, ref, book, retrieved):
+    """The same public port constraints drive validation and the optional hints."""
+    key = port["name"]
+    fact = book.facts[ref]
+    if book.blocked(node, key, ref):
+        return f"{key}: this value or its source has been rejected."
+    if "init_value" in port and fact.value != port["init_value"]:
+        fixed = [r for r in retrieved if book.facts[r].value == port["init_value"]]
+        return f'{node}: "{key}" must be ' + " or ".join(fixed)
+    if port.get("upstream_from") and port["upstream_from"] != f"{fact.node}.{fact.port}":
+        return f"{key}: requires {port['upstream_from']}."
+    if not compatible(port["type"], fact):
+        return key + ": requires " + port["type"] + "."
+    return ""
+
+
+def port_options(node, info, book, retrieved):
+    ports = info.get("inputs") or info.get("required_inputs", [])
+    return {p["name"]: [r for r in retrieved if not port_error(node, p, r, book, retrieved)]
+            for p in ports}
+
+
+def input_modes(node, names):
+    yield list(names)
+    if node.startswith("terminal_"):
+        for name in names:
+            if name != "num2":
+                yield [name]
+
+
 def check(action: Action, role, room, book: Notebook, retrieved):
     op, node, args = action.action, action.node_id, action.arguments
     if op == "wait":
@@ -71,18 +101,12 @@ def check(action: Action, role, room, book: Notebook, retrieved):
     if not inputs:
         raise ValueError("Inspect first. Use tool_call for tools and use_item for locked items.")
     names = {p["name"] for p in inputs}
-    partial = node.startswith("terminal_") and len(args) == 1 and args.keys() <= names - {"num2"}
-    if not partial and args.keys() != names:
+    if not any(args.keys() == set(mode) for mode in input_modes(node, names)):
         raise ValueError("Expected inputs: " + ", ".join(sorted(names)))
     for p in inputs:
         key = p["name"]
         if key not in args:
             continue
-        fact = book.facts[args[key]]
-        if "init_value" in p and fact.value != p["init_value"]:
-            fixed = [r for r in retrieved if book.facts[r].value == p["init_value"]]
-            raise ValueError(f'{node}: "{key}" must be ' + " or ".join(fixed))
-        if p.get("upstream_from") and p["upstream_from"] != f"{fact.node}.{fact.port}":
-            raise ValueError(f"{key}: requires {p['upstream_from']}.")
-        if not compatible(p["type"], fact):
-            raise ValueError(key + ": requires " + p["type"] + ".")
+        error = port_error(node, p, args[key], book, retrieved)
+        if error:
+            raise ValueError(error)

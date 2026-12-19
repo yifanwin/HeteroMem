@@ -70,6 +70,9 @@ def measure(trace, reference):
         if d["review"]:
             row["reviews"] += 1
             actor = calls[d["actor_call"] - 1]
+            if d.get("team_review"):
+                # Team plans name a station/objective, not an executable action.
+                continue
             if autonomous:
                 row["changed"] += bool(chosen and chosen != actor.get("action"))
                 row["accepted_advice"] += bool(chosen and chosen == calls[d["expert_call"]-1].get("action"))

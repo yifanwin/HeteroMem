@@ -7,6 +7,7 @@ from ..memory import Notebook
 from ..setup_bench import REV
 from .context import view
 from .protocol import Action, check, parse
+from .recovery import alternatives, cycle, parse_plan, team_view
 
 
 class Episode:
@@ -21,6 +22,11 @@ class Episode:
         self.waiting, self.reviewed = set(), []
         self.requests, self.corrections = {}, {}
         self.idle = {role: [] for role in ROLES}
+        self.recover = cfg.get("variant") in ("a", "c", "d")
+        self.diverted = set()
+        self.restarted = False
+        self.team_reviewed = False
+        self.redirect = {}
         self.verbose = verbose
 
     def next_role(self):
@@ -31,16 +37,41 @@ class Episode:
         return next((r for r in ROLES[start:]+ROLES[:start]
                      if self.room.visible[r] and r not in self.waiting), None)
 
+    def retry_elsewhere(self, role, refs, reason):
+        nodes = alternatives(self.room, self.book, role, refs)
+        if not nodes:
+            return False
+        self.waiting.discard(role)
+        self.redirect[role] = (reason + ". Work on a different local task or untried inputs now. "
+                               "Do not repeat a pending request. Options: " + ", ".join(nodes))
+        return True
+
+    def restart(self):
+        if not self.recover or self.restarted:
+            return
+        self.restarted = True
+        reason = "Circular requests" if cycle(self.requests) else "Team stalled"
+        for r in ROLES:
+            last = next((d for d in reversed(self.decisions) if d["role"] == r), None)
+            if last:
+                self.retry_elsewhere(r, last["retrieved"], reason)
+        if not self.redirect and self.cfg.get("variant") == "d" and self.requests:
+            self.waiting.discard(next(iter(self.requests))[0])
+
     def call(self, role, *, expert=False, focus="", advice=""):
         cfg = self.cfg
         remaining = (cfg["max_steps"]-len(self.book.events), cfg["max_calls"]-len(self.calls),
                      cfg["max_reviews"]-len(self.reviewed))
         inbox = [f"Request from {sender}: obtain {node}.{port}"
                  for (owner,node,port),sender in self.requests.items() if owner == role]
+        if self.recover:
+            inbox.extend(f"Pending at {owner}: {node}.{port}. Continue other tasks."
+                         for (owner,node,port),senders in self.requests.items() if role in senders)
         correction = self.corrections.get(role, "")
         prompt, refs = view(self.room, self.book, role, self.seed, cfg, self.group == "recent",
                             remaining, inbox=inbox, correction=correction,
                             expert=expert, focus=focus, advice=advice,
+                            recovery="" if expert else self.redirect.get(role, ""),
                             can_review=(not advice and remaining[2] > 0 and self.group != "periodic"
                                         and not correction.startswith("Review unavailable")))
         policy = self.expert if expert else self.actor
@@ -50,6 +81,12 @@ class Episode:
         try:
             action = parse(result["raw"])
             check(action, role, self.room, self.book, refs)
+            if self.recover and action.action in ("investigate", "tool_call", "use_item", "submit_answer"):
+                args = self.book.expand(action.node_id, action.arguments)
+                previous = next((e for e in reversed(self.book.events) if e["node"] == action.node_id
+                                 and e["op"] == action.action and e["args"] == args), None)
+                if previous and not previous["result"].get("investigate_hints"):
+                    raise ValueError(f"{action.node_id}: already executed at {previous['id']}. Change inputs or task.")
             if action.action == "request_expert" and (expert or advice):
                 raise ValueError("A review cannot request another review.")
         except ValueError as exc:
@@ -58,8 +95,41 @@ class Episode:
         result["action"] = asdict(action)
         return action
 
+    def replan(self, d, reason):
+        cfg = self.cfg
+        prompt, refs, targets = team_view(self.room, self.book, self.requests,
+                                         cfg["recent"] if self.group == "recent" else 0, reason)
+        result = self.expert.generate(prompt, cfg["max_output"])
+        result.update(role="expert", review=True, retrieved=refs)
+        self.calls.append(result)
+        self.reviewed.append(("team", len(self.calls)))
+        self.team_reviewed = True
+        d.update(trigger=reason, review=True, expert_call=len(self.calls), team_review=True)
+        try:
+            plan = parse_plan(result["raw"], targets)
+        except ValueError as exc:
+            result["error"] = str(exc)
+            advice = "No valid plan. Choose independently."
+        else:
+            result["action"] = plan
+            d["proposer"] = d["role"]
+            d["role"] = plan["target_agent"]
+            self.waiting.discard(d["role"])
+            advice = json.dumps(plan) + " Choose your own local action, never output replan."
+        final = self.call(d["role"], advice=advice)
+        d.update(final_call=len(self.calls), retrieved=self.calls[-1]["retrieved"])
+        return final
+
     def review(self, proposal: Action | None, d):
         node = d["node"]
+        if (self.cfg.get("variant") == "d" and self.group != "periodic" and not self.team_reviewed
+                and len(self.reviewed) < self.cfg["max_reviews"] and len(self.calls)+2 <= self.cfg["max_calls"]):
+            if d.get("restart"):
+                return self.replan(d, "deadlock")
+            if cycle(self.requests) and (not proposal or proposal.action in ("wait", "request_evidence")):
+                return self.replan(d, "cycle")
+            if not proposal and any(isinstance(a, str) for a in self.idle[d["role"]]):
+                return self.replan(d, "repeated_invalid")
         failures = {tuple(sorted(e["args"].items())) for e in self.book.events
                     if e["node"] == node and e["error"] and e["args"]}
         conflict = any(h.node == node and h.state == "conflicted" for h in self.book.notes.values())
@@ -106,6 +176,7 @@ class Episode:
 
     def apply(self, role, action, d):
         self.corrections.pop(role, None)
+        self.redirect.pop(role, None)
         if action is None:
             issue = self.calls[-1]["error"]
             d["invalid"] = issue
@@ -128,20 +199,31 @@ class Episode:
                 self.corrections[role] = f"Request fulfilled: {node}.{action.needed_field} already in Evidence. Use " + ", ".join(available[:3])
                 return
             self.waiting.add(role)
-            if key not in self.requests:
-                self.requests[key] = role
+            fresh = key not in self.requests
+            if fresh or (self.recover and role not in self.requests[key]):
+                self.requests[key] = self.requests.get(key, "") + role
+            if fresh and not self.restarted:
                 self.waiting.discard(target)
                 self.priority = target
+            if self.recover and not self.restarted:
+                d["cycle"] = cycle(self.requests)
+                if self.retry_elsewhere(role, d["retrieved"], "Request queued"):
+                    d["divert"] = "request"
         else:
             args = self.book.expand(node, action.arguments)
             result = self.room.act(role, node, op, args)
             event = self.book.record(role, node, op, action.arguments, args, result)
             d["event"] = event["id"]
             for ref in event["published"]:
+                if self.recover and self.book.withdrawn(ref):
+                    continue
                 self.requests.pop((role,node,self.book.facts[ref].port), None)
             if not any(e["node"] == node and e["op"] == op and e["args"] == args
                        and e["result"] == result for e in self.book.events[:-1]):
                 self.waiting.clear()
+                self.diverted.clear()
+                self.redirect.clear()
+                self.restarted = self.team_reviewed = False
                 for attempts in self.idle.values():
                     attempts.clear()
             else:
@@ -155,6 +237,10 @@ class Episode:
             if len(self.calls) >= self.cfg["max_calls"]:
                 return "call_limit"
             role = self.next_role()
+            restart = role is None
+            if restart:
+                self.restart()
+                role = self.next_role()
             if role is None:
                 return "blocked"
             self.previous = role
@@ -163,7 +249,12 @@ class Episode:
                      node=proposal.node_id if proposal else "", retrieved=self.calls[-1]["retrieved"],
                      review=False, trigger="", suppressed="")
             self.decisions.append(d)
+            if restart:
+                d["restart"] = True
+            if role in self.redirect:
+                d["recovery"] = self.redirect[role]
             action = self.review(proposal, d)
+            self.previous = role = d["role"]
             self.apply(role, action, d)
             # Repeating a rejected proposal or an unchanged result is an idle turn.
             if d.get("repeated") or "event" not in d:
@@ -171,6 +262,13 @@ class Episode:
                 if attempt in self.idle[role]:
                     self.waiting.add(role)
                     d["idle"] = True
+                if self.recover and ("idle" in d or "invalid" in d or role in self.waiting):
+                    if role in self.diverted or self.restarted:
+                        self.waiting.add(role)
+                        self.redirect.pop(role, None)
+                    elif self.retry_elsewhere(role, d["retrieved"], "No progress"):
+                        d["divert"] = "retry"
+                        self.diverted.add(role)
                 self.idle[role].append(attempt)
             if self.verbose:
                 print(f"calls={len(self.calls)} steps={len(self.book.events)} {role}",

@@ -4,6 +4,7 @@ import random
 
 from ..agents import compatible
 from ..memory import Notebook
+from .protocol import input_modes, port_options
 
 RULES = """Cooperate to escape the locked room. Decide the next action at your own station.
 Discover devices and hidden items by investigating NEW nodes. Use only inspected interfaces for operations.
@@ -51,36 +52,55 @@ def format_event(e, book, shown):
     return f'{e["id"]} {e["role"]}/{e["node"]} {e["op"]} {refs} {status} {",".join(notes)}'
 
 
-def operations(node, info, public, book, allowed):
+def operations(node, info, public, book, allowed, by_port=False):
     """Describe public signatures, including optional terminal ports. No candidate bundles."""
     ports = info.get("inputs") or info.get("required_inputs")
     if not ports:
         return []
     op = "tool_call" if "inputs" in info else "use_item"
+    options = port_options(node, info, book, allowed) if by_port else {}
     labels = {}
     for p in ports:
         key = p["name"]
         confirmed = book.accepted.get((node, key))
         if confirmed not in allowed or book.blocked(node, key, confirmed):
             confirmed = None
-        labels[key] = public.get(p.get("init_value"), confirmed or "REF")
-    modes = [list(labels)]
-    if node.startswith("terminal_"):
-        modes.extend([[key] for key in labels if key != "num2"])
+        if by_port:
+            valid = options[key]
+            labels[key] = (confirmed if confirmed in valid else
+                           valid[0] if len(valid) == 1 else "REF")
+        else:
+            labels[key] = public.get(p.get("init_value"), confirmed or "REF")
     commands = []
-    for mode in modes:
+    for mode in input_modes(node, labels):
+        if by_port and not all(options[k] for k in mode):
+            continue
         args = {key: labels[key] for key in mode}
         commands.append(json.dumps(dict(action=op, node_id=node, arguments=args), separators=(",", ":")))
+    if by_port:
+        for p in ports:
+            key = p["name"]
+            valid = options[key]
+            if not valid:
+                commands.append(f"{node}.{key} missing: " + p.get("upstream_from", p["type"]))
+            elif labels[key] == "REF":
+                commands.append(f"{node}.{key} allowed IDs: " + ", ".join(valid))
     return commands
 
 
 def view(room, book: Notebook, role, seed, cfg, recent, remaining, *, inbox=(), correction="",
-         expert=False, focus="", advice="", can_review=True):
+         expert=False, focus="", advice="", can_review=True, recovery=""):
     rng = random.Random(seed)
     public = {v: f"P{i}" for i,v in enumerate(room.public)}
     local = list(room.visible[role])
     rng.shuffle(local)
     header = [RULES, f"You control station {role}. Goal device ID: {room.goal}. Remaining actions/calls/reviews: {remaining}."]
+    by_port = cfg.get("variant") in ("b", "c", "d")
+    if by_port:
+        header.append("Each input has its own allowed IDs. Keep filled IDs. A missing input blocks that mode; "
+                      "obtain its source first. Allowed does not mean correct.")
+    if recovery:
+        header.append(recovery)
     actions = []
     new = [node for node in local if node not in book.interfaces]
     if new:
@@ -106,7 +126,8 @@ def view(room, book: Notebook, role, seed, cfg, recent, remaining, *, inbox=(), 
         else:
             info = book.interfaces[node]
             line = "INSPECTED " + interface_line(node, info, public)
-            actions.extend(operations(node, info, public, book, initial + allowed))
+            if not by_port:
+                actions.extend(operations(node, info, public, book, initial + allowed))
             if node.startswith("terminal_"):
                 line += " Optional inputs: " + "; ".join(p["description"] for p in info["outputs"])
             if any(e["result"].get("investigate_hints") for e in events if e["node"] == node):
@@ -119,7 +140,8 @@ def view(room, book: Notebook, role, seed, cfg, recent, remaining, *, inbox=(), 
                 if failed:
                     line += " Failed inputs: " + "; ".join(list(dict.fromkeys(failed))[-4:])
             header.append(line)
-    known = {(book.facts[r].node, book.facts[r].port) for r in allowed}
+    known = {(book.facts[r].node, book.facts[r].port) for r in allowed
+             if not by_port or not book.withdrawn(r)}
     missing = [f'{e["role"]}/{e["node"]}.{p["name"]}' for e in book.events
                if e["op"] == "investigate" and e["role"] != role
                for p in book.interfaces[e["node"]].get("outputs", [])
@@ -154,16 +176,31 @@ def memory_section(header, actions, book, role, local, initial, allowed, events,
         if len(line)+1 <= space - 650:
             refs.append((ref,line))
             space -= len(line)+1
+    if cfg.get("variant") in ("b", "c", "d"):
+        # Reserve space for signatures built from exactly the displayed references.
+        while True:
+            ids = [r for r, _ in refs]
+            commands = [line for n in local for line in
+                        operations(n, book.interfaces.get(n, {}), {}, book, ids, by_port=True)]
+            size = sum(len(line)+1 for line in commands)
+            if size <= space or len(refs) <= len(initial):
+                break
+            _, line = refs.pop()
+            space += len(line)+1
+        actions[1:1] = commands
+        space -= size
     rng.shuffle(refs)
     kinds = sorted({p["type"] for n in local for p in (book.interfaces.get(n, {}).get("inputs")
                                                      or book.interfaces.get(n, {}).get("required_inputs", []))})
+    shown = [r for r, _ in refs]
+    if cfg.get("variant") in ("b", "c", "d"):
+        kinds = []
     for kind in kinds:
         valid = [r for r, _ in refs if compatible(kind, book.facts[r]) and not book.withdrawn(r)]
         line = kind + " type-compatible IDs: " + (", ".join(valid) or "none yet")
         if len(line)+1 <= space - 300:
             actions.append(line)
             space -= len(line)+1
-    shown = [r for r, _ in refs]
     for e in reversed(events):
         line = format_event(e, book, shown)
         if len(line)+1 <= space:
