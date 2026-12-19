@@ -14,6 +14,7 @@ from .memory import Notebook
 from .model import ChatPolicy, Policy, VllmPolicy
 from .scheduler import Router, rotate
 from .setup_bench import ROOT, REV
+from .v3.episode import Episode as AutonomousEpisode
 
 GROUPS = ("small", "large", "mixed", "recent", "periodic")
 
@@ -143,12 +144,17 @@ def main():
     parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS[:3]))
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
-    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2"), default="main")
+    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3"), default="main")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/experiment.yaml")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--gpu-memory-utilization", type=float)
     args = parser.parse_args()
-    cfg = yaml.safe_load(args.config.read_text())
-    if args.profile != "main":
+    autonomous = args.profile == "v3"
+    config = args.config or ROOT / "configs" / ("v3.yaml" if autonomous else "experiment.yaml")
+    cfg = yaml.safe_load(config.read_text())
+    if autonomous:
+        cfg["profile"] = "v3"
+    elif args.profile != "main":
         cfg.update(refresh=True, grounded=args.profile in ("grounded", "v2"))
     if args.profile == "v2":
         cfg.update(reserve_reviews=2, reserve_until=30)
@@ -160,18 +166,7 @@ def main():
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())
     cases = list(zones) if transfer else args.cases or list(zones)[1:]
-    policies = {}
-    for size in ("small", "large"):
-        if any(g == size or g not in ("small", "large") for g in args.groups):
-            if size == "large" and cfg.get("large_base_url"):
-                policy = ChatPolicy(cfg[size], cfg["large_base_url"], cfg["context"])
-            else:
-                if size == "small" and cfg.get("small_backend") == "vllm":
-                    policy = VllmPolicy(cfg[size], cfg["context"])
-                else:
-                    policy = Policy(cfg[size], "cuda:0", cfg["context"])
-                policy.choose("Choose A or B.", 2)  # exclude local cold initialization
-            policies[size] = policy
+    jobs = []
     for seed in args.seeds:
         for case in cases:
             for group in args.groups:
@@ -180,11 +175,33 @@ def main():
                     if json.loads(path.read_text())["config"] != cfg:
                         raise ValueError(f"Different config at {path}, use a separate --out")
                     continue
-                room = Room(case, zones[case], f"{group}-{seed}")
-                row = Episode(room, cfg, group, policies, seed).trace(case, group, seed)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(row, ensure_ascii=False, indent=2))
-                print(group, case, seed, row["stop"], len(row["events"]), len(row["calls"]), flush=True)
+                jobs.append((group, case, seed, path))
+    pending = {job[0] for job in jobs}
+    print(f"{args.profile} {folder} pending={len(jobs)}", flush=True)
+    policies = {}
+    for size in ("small", "large"):
+        if any(g == size or g not in ("small", "large") for g in pending):
+            if size == "large" and cfg.get("large_base_url"):
+                policy = ChatPolicy(cfg[size], cfg["large_base_url"], cfg["context"])
+            else:
+                if size == "small" and cfg.get("small_backend") == "vllm":
+                    policy = VllmPolicy(cfg[size], cfg["context"], cfg.get("max_output", 1),
+                                        args.gpu_memory_utilization)
+                else:
+                    policy = Policy(cfg[size], "cuda:0", cfg["context"])
+                policy.choose("Choose A or B.", 2)  # exclude local cold initialization
+            policies[size] = policy
+    for group, case, seed, path in jobs:
+        print("start", group, case, seed, flush=True)
+        room = Room(case, zones[case], f"{group}-{seed}")
+        episode = (AutonomousEpisode(room, cfg, group, policies, seed, verbose=True) if autonomous
+                   else Episode(room, cfg, group, policies, seed))
+        row = episode.trace(case, group, seed)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".partial")
+        tmp.write_text(json.dumps(row, ensure_ascii=False, indent=2))
+        tmp.replace(path)
+        print(group, case, seed, row["stop"], len(row["events"]), len(row["calls"]), flush=True)
 
 
 if __name__ == "__main__":

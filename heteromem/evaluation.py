@@ -12,6 +12,7 @@ def handoffs(trace, reference):
     ports = {(dst, key): (src, field) for src, field, dst, key in reference["cross"]}
     expected = {(a["node"], k): v for a in reference["actions"] for k, v in a["args"].items()}
     facts, states, scored, recovered = {}, {}, {}, set()
+    retrieved = {d["event"]: d["retrieved"] for d in trace.get("decisions", []) if "event" in d}
     for event in trace["events"]:
         node = event["node"]
         for key, value in event["args"].items():
@@ -23,6 +24,8 @@ def handoffs(trace, reference):
             selected = event["refs"][key]
             if not matches:
                 outcome = "upstream_unavailable"
+            elif event["id"] in retrieved and not any(r in retrieved[event["id"]] for r in matches):
+                outcome = "not_retrieved"
             elif selected not in matches or value != expected[pair]:
                 outcome = "wrong_choice"
             elif any(state in ("rejected", "review") for k, state in states.items()
@@ -49,14 +52,29 @@ def measure(trace, reference):
                won=int(any(e["op"] == "submit_answer" and e["result"].get("is_win") is True for e in events)),
                steps=len(events), calls=len(calls), errors=sum(bool(e["error"]) for e in events),
                correct=sum(d["outcome"] == "correct" for d in details),
-               opportunities=sum(d["outcome"] in {"correct", "wrong_choice", "withdrawn"} for d in details),
+               opportunities=sum(d["outcome"] in {"correct", "wrong_choice", "withdrawn", "not_retrieved"}
+                                 for d in details),
                ports=len(details), reviews=0, changed=0, progress=0)
     row["eventual"] = sum(d["eventual"] for d in details)
     row["complete_win"] = int(row["won"] and row["eventual"] == row["ports"])
+    autonomous = cfg.get("profile") == "v3"
+    if autonomous:
+        row.update(won_by_60=int(row["won"] and len(events)<=60),
+                   invalid=sum("error" in c for c in calls), requests=0, accepted_advice=0)
+        for outcome in ("not_attempted", "upstream_unavailable", "not_retrieved", "wrong_choice", "withdrawn"):
+            row[outcome] = sum(d["outcome"] == outcome for d in details)
     for d in trace["decisions"]:
+        chosen = d.get("chosen", {})
+        if autonomous:
+            row["requests"] += chosen.get("action") == "request_evidence"
         if d["review"]:
             row["reviews"] += 1
-            row["changed"] += d["choice"] != calls[d["actor_call"] - 1]["index"]
+            actor = calls[d["actor_call"] - 1]
+            if autonomous:
+                row["changed"] += bool(chosen and chosen != actor.get("action"))
+                row["accepted_advice"] += bool(chosen and chosen == calls[d["expert_call"]-1].get("action"))
+            else:
+                row["changed"] += d["choice"] != actor["index"]
             row["progress"] += any(e["node"] == d["node"] and not e["error"] and
                                    e["op"] in ("tool_call", "use_item")
                                    for e in events[d["after"]:d["after"] + 3])
@@ -82,6 +100,8 @@ def ratio(num, den):
 def summarize(rows):
     result = {key: sum(r[key] for r in rows) for key in rows[0] if key not in ("group", "case", "seed", "stop")}
     result.update(runs=len(rows), win_rate=result["won"] / len(rows), no_mc=sum(not r["opportunities"] for r in rows),
+                  tokens_input=result["small_input"]+result["large_input"],
+                  tokens_output=result["small_output"]+result["large_output"],
                   mc=ratio(result["correct"], result["opportunities"]),
                   coverage=ratio(result["opportunities"], result["ports"]),
                   overall=ratio(result["correct"], result["ports"]),
@@ -99,6 +119,9 @@ def evaluate(folder):
         rows.append(row)
         groups[row["group"]].append(row)
         ports[str(path.parent.relative_to(folder))] = scores
+    if not rows:
+        print(f"No finished episodes in {folder}")
+        return {}
     with (folder / "episodes.csv").open("w") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0])
         writer.writeheader()

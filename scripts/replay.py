@@ -1,8 +1,13 @@
 """Build a standalone viewer with selected comparison traces embedded."""
+import argparse
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument("--v3", action="store_true", help="Embed V3 development runs and show every decision")
+args = parser.parse_args()
+destination = ROOT / "reports/delivery/v2/Replay.html"
 samples = [
     ("开发演示 · 两次正确交接", "demo/mixed/091c541b/0", 6),
     ("失败一 · 专家改错", "main/mixed/229db497/1", 14),
@@ -13,6 +18,10 @@ samples = [
     ("不预留 · 同关通关", "grounded/mixed/2d1d9ac8/0", 27),
     ("追加关 · 第二版通关", "transfer/v2/mixed/9da0c9f5/2", 59),
 ]
+if args.v3:
+    destination = ROOT / "outputs/qwen4-deepseek/v3-dev/Replay.html"
+    samples = [(f"V3 开发关 · {group}", f"qwen4-deepseek/v3-dev/{group}/091c541b/0", 1)
+               for group in ("mixed", "large")]
 records = [dict(name=name, start=start, row=json.loads((ROOT / "outputs" / p / "trace.json").read_text()))
            for name, p, start in samples]
 page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -40,27 +49,34 @@ pre{font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:any
 <h2>输入引用 · 点击追溯来源</h2><div class="row" id="refs"></div><pre id="args"></pre>
 <h2>原生返回与线索</h2><pre id="output"></pre>
 <details open><summary>用途状态变化</summary><pre id="changes"></pre></details>
-<details id="review"><summary>候选、模型原文与分数</summary><pre id="raw"></pre></details>
-</article></div><small>红字表示显式错误。✓ 只在原生提交成功后出现。★ 表示该动作由复核决定。暂缓不产生环境事件，相关请求在下一步的详情中列出。键盘左右键可切换事件。</small></main>
+<details id="review"><summary>决策、模型输入与输出</summary><pre id="raw"></pre></details>
+</article></div><small>红字表示显式错误。✓ 只在原生提交成功后出现。★ 表示经过复核。V3 逐轮显示通信与无效动作，E 编号对应实际环境操作。键盘左右键可切换。</small></main>
 <script>
 const cases=DATA_HERE;
 const el=id=>document.getElementById(id), put=(id,v)=>el(id).textContent=typeof v==='string'?v:JSON.stringify(v,null,2);
 let t,i;
-const action={investigate:'调查',tool_call:'操作工具',use_item:'使用物品',submit_answer:'提交'};
-const stop={win:'已通关',blocked:'无候选',step_limit:'达到步数上限',call_limit:'达到调用上限'};
+const action={investigate:'调查',tool_call:'操作工具',use_item:'使用物品',submit_answer:'提交',request_evidence:'请求取证',request_expert:'请求复核',wait:'等待',invalid:'无效动作'};
+const stop={win:'已通关',blocked:'停滞',step_limit:'达到步数上限',call_limit:'达到调用上限'};
+function timeline(row){
+ if(row.config.profile!=='v3')return row;
+ const events=row.decisions.map((d,j)=>d.event?row.events[d.after]:{
+   id:'D'+(j+1),role:d.role,node:(d.chosen||{}).node_id||'',op:(d.chosen||{}).action||'invalid',
+   refs:{},args:d.chosen||{},error:d.invalid,result:d.invalid||d.reply||d.suppressed||'无环境操作',changes:{}});
+ return {...row,events,decisions:row.decisions.map((d,j)=>({...d,turn:j}))};
+}
 function add(c){el('list').add(new Option(c.name,cases.indexOf(c)))}
 function load(k){
- const c=cases[k];t=c.row;el('list').value=k;el('range').max=t.events.length;
+ const c=cases[k];t=timeline(c.row);el('list').value=k;el('range').max=t.events.length;
  put('meta',[t.case,t.group,'排列 '+t.seed,stop[t.stop]].join('  /  '));
  el('events').replaceChildren();
  t.events.forEach((e,j)=>{
  const b=document.createElement('button'); b.onclick=()=>draw(j);
- b.textContent=e.id+'   '+e.role+'  '+e.node+(e.result.is_win?' ✓':t.decisions.some(d=>d.after===j&&d.review&&d.choice<d.options.length)?' ★':'');
+ b.textContent=e.id+'   '+e.role+'  '+(e.node||action[e.op])+(e.result.is_win?' ✓':t.decisions.some(d=>d.review&&(d.turn===j||(d.after===j&&d.choice<(d.options||[]).length)))?' ★':'');
  el('events').append(b)});
  draw(c.start-1)
 }
 function draw(j){
- i=Math.min(t.events.length-1,Math.max(0,j)); const e=t.events[i],ds=t.decisions.filter(d=>d.after===i),d=ds[ds.length-1];
+ i=Math.min(t.events.length-1,Math.max(0,j)); const e=t.events[i],ds=t.decisions.filter(d=>(d.turn===undefined?d.after:d.turn)===i),d=ds[ds.length-1];
  el('range').value=i+1;el('prev').disabled=!i;el('next').disabled=i+1===t.events.length;
  put('count',e.id+' / '+t.events.length);
  Array.from(el('events').children).forEach((b,k)=>b.className=(t.events[k].error?'bad ':'')+(k===i?'on':''));
@@ -68,21 +84,23 @@ function draw(j){
  put('title',e.role+' 区  /  '+action[e.op]+'  ·  '+e.node);
  put('legend','目标 '+t.goal+'   ·   '+(e.result.is_win?'原生提交成功':e.error?'显式错误':'本步无显式错误'));
  const c=d&&t.calls[d.actor_call-1],r=d&&d.review&&t.calls[d.expert_call-1];
- put('votes',!d?'按公开协议执行，无额外模型调用':('初选 '+c.token+'  ·  '+c.model+(r?'   →   复核 '+r.token+'  ·  '+r.model+'   /   '+d.trigger:'   ·   未复核')+(d&&d.suppressed?'   /   '+d.suppressed:'')));
+ if(d&&d.turn!==undefined){
+   put('votes',c.model+' 初选 '+c.raw+(r?' → '+r.model+' 复核 '+r.raw+' → 本区决定 '+t.calls[d.final_call-1].raw:''));
+ }else put('votes',!d?'按公开协议执行，无额外模型调用':('初选 '+c.token+'  ·  '+c.model+(r?'   →   复核 '+r.token+'  ·  '+r.model+'   /   '+d.trigger:'   ·   未复核')+(d&&d.suppressed?'   /   '+d.suppressed:'')));
  const reopened=(t.reopened||[]).filter(x=>x.event===e.id);
  if(reopened.length)el('votes').textContent+='  ·  重新排入议程 '+reopened.map(x=>x.target).join(', ');
- if(d)el('votes').textContent+='  ·  '+d.options.length+' 组输入可选';
+ if(d&&d.options)el('votes').textContent+='  ·  '+d.options.length+' 组输入可选';
  el('refs').replaceChildren();
  for(const [p,v] of Object.entries(e.refs)){
- let b=document.createElement('button');b.textContent=p+' ← '+v;b.disabled=v[0]!=='E';b.onclick=()=>draw(parseInt(v.slice(1))-1);el('refs').append(b)}
+ let b=document.createElement('button');b.textContent=p+' ← '+v;b.disabled=v[0]!=='E';b.onclick=()=>draw(t.events.findIndex(x=>x.id===v.split('.')[0]));el('refs').append(b)}
  put('args',Object.keys(e.args).length?e.args:'无输入参数');put('output',e.result);put('changes',Object.keys(e.changes).length?e.changes:'无变化');
- el('review').hidden=!ds.length;put('raw',ds.map(v=>({decision:v,actor:t.calls[v.actor_call-1],expert:t.calls[v.expert_call-1]})))
+ el('review').hidden=!ds.length;put('raw',ds.map(v=>({decision:v,actor:t.calls[v.actor_call-1],expert:t.calls[v.expert_call-1],final:t.calls[v.final_call-1]})))
 }
 cases.forEach(add);el('list').onchange=e=>load(+e.target.value);el('range').oninput=e=>draw(+e.target.value-1);
 el('prev').onclick=()=>draw(i-1);el('next').onclick=()=>draw(i+1);document.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')draw(i-1);if(e.key==='ArrowRight')draw(i+1)};
 el('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const row=JSON.parse(await f.text());cases.push({name:row.group+' '+row.case+' / '+row.seed,row,start:1});add(cases[cases.length-1]);load(cases.length-1)};
 load(0);
 </script></html>"""
-(ROOT / "reports/delivery/v2/Replay.html").write_text(
+destination.write_text(
     page.replace("DATA_HERE", json.dumps(records, ensure_ascii=False).replace("<", r"\u003c")))
 

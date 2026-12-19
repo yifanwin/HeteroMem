@@ -6,11 +6,33 @@ from pathlib import Path
 from .environment import Room
 from .memory import Notebook
 from .setup_bench import ROOT
+from .v3.episode import Episode
+
+
+class ReplayPolicy:
+    """Feed the recorded JSON back through V3. Recompute parsing, routing and environment actions."""
+    def __init__(self, calls, model, context):
+        self.calls, self.model, self.context = calls, model, context
+
+    def generate(self, prompt, limit):
+        call = next(self.calls)
+        assert call["model"] == self.model and call["prompt"] == prompt
+        assert call["input"] <= self.context and call["output"] <= limit
+        return {k:v for k,v in call.items() if k not in ("action", "error", "retrieved", "role", "review")}
 
 
 def verify(trace, zones):
     cfg = trace["config"]
     room = Room(trace["case"], zones, "replay")
+    if cfg.get("profile") == "v3":
+        calls = iter(trace["calls"])
+        policies = {s: ReplayPolicy(calls, cfg[s], cfg["context"]) for s in ("small", "large")}
+        group, seed = trace["group"], trace["seed"]
+        episode = Episode(room, cfg, group, policies, seed)
+        replay = episode.trace(trace["case"], group, seed)
+        for key, value in replay.items():
+            assert value == trace[key], (trace["case"], group, seed, key)
+        return
     assert room.visible == trace["initial"] and room.public == trace["public"]
     book = Notebook(room.public, trace["group"] == "recent")
     reviews = 0

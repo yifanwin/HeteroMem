@@ -2,7 +2,38 @@
 
 在 AgentEscapeBench 上运行三个分区角色，比较全小、全大和按需复核。先打开 [六页报告](reports/delivery/v2/HeteroMem.pdf)、[汇报 PPT](reports/delivery/v2/HeteroMem.pptx)、[幻灯片预览](reports/delivery/v2/Slides.pdf) 或 [离线回放](reports/delivery/v2/Replay.html)。[交付记录](reports/delivery/v2/交付记录.md) 列出实际设置、结果与限制。
 
-## 直接查看交付数据
+## V3 自主行动
+
+见[课程评测方案和启动记录](reports/plan/课程评测方案.md)、[V3 配置](configs/v3.yaml)和[开发关离线回放](outputs/qwen4-deepseek/v3-dev/Replay.html)。V3 保留模型和分区，区域 Agent 自主生成 JSON 动作。复核时由本区再决定是否采用建议。旧版报告、PPT 和回放仍对应 V2。
+
+按下文完成环境、题库、本地权重与 API 密钥准备。首次使用需运行 `python -m heteromem.reference` 准备离线标签。四卡并行脚本按全小、动态混合、短记忆、定期复核依次接收 GPU 编号，全大单独使用 API。每组 36 局，全部退出后自动汇总并回放。示例卡号请按实时占用调整。
+
+在本机从 Orca 启动长任务时，用 systemd 用户服务托管。新建的 tmux 服务仍可能随 Orca 会话被回收。以下命令在项目根目录执行，使用本地 `.models/.deepseek-key`，服务不自动继承当前终端的环境变量。
+
+```bash
+nvidia-smi
+free -h
+systemd-run --user --collect --unit=heteromem-v3 --working-directory="$PWD" \
+  --setenv=NO_PROXY=newapi.x-era.com --setenv=no_proxy=newapi.x-era.com \
+  --setenv=LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" /bin/bash scripts/run_v3.sh 2 6 3 0
+journalctl --user -u heteromem-v3 -n 10 --no-pager
+out=outputs/qwen4-deepseek/v3
+tail -n 5 "$out"/logs/*.log
+find "$out" -name trace.json | wc -l
+```
+
+中断后在旧进程已退出时重跑相同命令，自动跳过同配置的完整轨迹，未结束的一局会从头运行。脚本使用每进程 0.68 的 vLLM 显存比例。下列命令可在激活下文环境后独立执行。单卡串行时使用独立输出目录。评分和审计只读取已写完的 `trace.json`。
+
+```bash
+CUDA_VISIBLE_DEVICES=6 python -m heteromem.runner --profile v3 --gpu-memory-utilization 0.68 \
+  --groups small large mixed recent periodic --seeds 0 1 2 --out outputs/v3-serial
+python -m heteromem.evaluation outputs/qwen4-deepseek/v3
+python -m heteromem.audit outputs/qwen4-deepseek/v3
+```
+
+开发关使用 `--cases 091c541b --seeds 0 --groups mixed large --out outputs/qwen4-deepseek/v3-dev`。有两条开发轨迹后，执行 `python scripts/replay.py --v3`，生成的 `v3-dev/Replay.html` 可打开任意 V3 轨迹。每一轮展示区域提议、独立复核和最终动作，事件 E 编号仅在实际操作环境时增长。
+
+## 直接查看第二版交付数据
 
 解压第二版交付包，在浏览器打开 `reports/delivery/v2/Replay.html`。无需服务。用左右键切换事件，点输入引用追溯来源。下拉列表包含开发演示、两组前后对照和预算失败案例，也可导入任意一局 `trace.json`。第 1–10 页为主讲，第 11–12 页为补充，讲稿在 PPT 备注区。提交前在报告 TeX 末尾和 PPT 封面补真实署名、班级与分工。
 
@@ -45,7 +76,7 @@ export TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton" VLLM_CACHE_ROOT="$XDG_CACHE_HOM
 export PYTHONDONTWRITEBYTECODE=1 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2
 ```
 
-## 运行模型
+## 模型与 V1、V2 运行方式
 
 默认配置见 [experiment.yaml](configs/experiment.yaml)。当前模型的成绩见 [Qwen4 与 DeepSeek 正式复测](reports/delivery/新模型复测.md)，[接入验证](reports/delivery/模型接入.md) 记录单关测试。第二版 PDF、PPT 和离线回放保留原 Qwen2.5 结果。
 
@@ -108,5 +139,6 @@ xelatex -halt-on-error HeteroMem.tex
 | `scheduler.py`、`model.py`、`runner.py` | 轮转、复核、受限推理、轨迹 |
 | `reference.py`、`evaluation.py`、`audit.py` | 离线参考回放、评分、逐步核对 |
 | `diagnostic.py` | 独立上下文与错误建议对照 |
+| `heteromem/v3/context.py`、`protocol.py`、`episode.py` | V3 观测与记忆检索、结构化动作校验、区域轮转和独立复核 |
 
-轨迹中 `events` 含实际动作、引用、实参、原生反馈、发布字段及状态变化，`calls` 含提示、选项概率、输出字母、模型、时间与用量。`decisions.after` 是决策时已完成的动作数，`actor_call`、`expert_call` 从 1 开始，`choice` 从 0 开始，等于候选数表示暂缓。复核未执行的原因见 `suppressed`。参考标签仅供独立评分和诊断，运行器不会导入参考解。
+轨迹中 `events` 含实际动作、引用、实参、原生反馈、发布字段及状态变化，`calls` 含提示、输出、模型、时间与用量。`decisions.after` 是决策时已完成的动作数，`actor_call`、`expert_call` 从 1 开始。V1/V2 的 `choice` 从 0 开始，等于候选数表示暂缓。V3 的 `raw` 为生成原文，`final_call` 指复核后本区再次决策，`chosen` 是最终动作，`event` 关联环境操作。复核未执行的原因见 `suppressed`。参考标签仅供独立评分和诊断，运行器不会导入参考解。

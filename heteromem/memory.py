@@ -58,9 +58,11 @@ class Notebook:
             elif any(self.notes[k].state in {"rejected", "review"} for k in h.dependencies):
                 h.state = "review"
 
+    def withdrawn(self, ref):
+        return any(self.notes[k].state in {"rejected", "review"} for k in self.lineage.get(ref, ()))
+
     def blocked(self, node, port, ref):
-        return ((node, port, self.facts[ref].value) in self.denied
-                or any(self.notes[k].state in {"rejected", "review"} for k in self.lineage.get(ref, ())))
+        return (node, port, self.facts[ref].value) in self.denied or self.withdrawn(ref)
 
     def expand(self, node, refs):
         if any(self.blocked(node, port, ref) for port, ref in refs.items()):

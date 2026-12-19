@@ -1,9 +1,11 @@
-"""Single-letter decisions with local Qwen or a chat completions endpoint."""
+"""Single-letter decisions (V1/V2) and structured actions (V3)."""
+from http.client import RemoteDisconnected
 import json
 import math
 import os
 from string import ascii_uppercase
-from time import perf_counter
+from time import perf_counter, sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .setup_bench import ROOT
@@ -44,14 +46,16 @@ class Policy:
 
 
 class VllmPolicy:
-    def __init__(self, name, context):
+    def __init__(self, name, context, max_output=1, gpu_memory_utilization=None):
         from vllm import LLM
 
         self.name = name
+        self.context = context
+        settings = {} if gpu_memory_utilization is None else dict(gpu_memory_utilization=gpu_memory_utilization)
         self.engine = LLM(
             model=str(ROOT / ".models" / name), trust_remote_code=True,
-            language_model_only=True, max_model_len=context + 1, max_num_seqs=1,
-            enforce_eager=True, generation_config="vllm",
+            language_model_only=True, max_model_len=context + max_output, max_num_seqs=1,
+            enforce_eager=True, generation_config="vllm", **settings,
         )
         tok = self.engine.get_tokenizer()
         self.ids = []
@@ -59,17 +63,34 @@ class VllmPolicy:
             token, = tok.encode(label, add_special_tokens=False)
             self.ids.append(token)
 
-    def choose(self, prompt, n):
-        from vllm import SamplingParams
-
-        labels = self.ids[:n]
-        params = SamplingParams(temperature=0, max_tokens=1, logprobs=n, logprob_token_ids=labels)
+    def _chat(self, prompt, params):
         start = perf_counter()
         result, = self.engine.chat(
             [dict(role="user", content=prompt)], sampling_params=params,
             chat_template_kwargs={"reasoning_effort": "off"}, use_tqdm=False,
         )
-        duration = perf_counter() - start
+        if len(result.prompt_token_ids) > self.context:
+            raise ValueError(f"Prompt exceeds budget: {len(result.prompt_token_ids)}")
+        return result, perf_counter() - start
+
+    def generate(self, prompt, limit):
+        from vllm import SamplingParams
+        from vllm.sampling_params import StructuredOutputsParams
+
+        params = SamplingParams(temperature=0, max_tokens=limit,
+                                structured_outputs=StructuredOutputsParams(json_object=True))
+        result, duration = self._chat(prompt, params)
+        output = result.outputs[0]
+        return dict(model=self.name, backend="vllm", prompt=prompt, raw=output.text,
+                    input=len(result.prompt_token_ids), output=len(output.token_ids),
+                    finish=output.finish_reason, seconds=duration)
+
+    def choose(self, prompt, n):
+        from vllm import SamplingParams
+
+        labels = self.ids[:n]
+        params = SamplingParams(temperature=0, max_tokens=1, logprobs=n, logprob_token_ids=labels)
+        result, duration = self._chat(prompt, params)
         scores = result.outputs[0].logprobs[0]
         logits = [scores[token].logprob for token in labels]
         peak = max(logits)
@@ -88,19 +109,38 @@ class ChatPolicy:
         self.context = context
         self.key = os.getenv("DEEPSEEK_API_KEY") or (ROOT / ".models/.deepseek-key").read_text().strip()
 
-    def choose(self, prompt, n):
+    def _chat(self, prompt, limit, **options):
         body = dict(model=self.name, messages=[dict(role="user", content=prompt)],
-                    temperature=0, max_tokens=1, thinking={"type": "disabled"},
-                    logprobs=True, top_logprobs=20)
+                    temperature=0, max_tokens=limit, thinking={"type": "disabled"}, **options)
         request = Request(self.url, json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
         start = perf_counter()
-        with urlopen(request, timeout=60) as response:
-            result = json.load(response)
+        for attempt in range(4):
+            try:
+                with urlopen(request, timeout=60) as response:
+                    result = json.load(response)
+                break
+            except (URLError, TimeoutError, RemoteDisconnected) as exc:
+                if attempt == 3 or (isinstance(exc, HTTPError) and exc.code < 500 and exc.code != 429):
+                    raise
+                print(f"API retry {attempt+1}: {exc}", flush=True)
+                sleep(2 ** (attempt + 1))
         duration = perf_counter() - start
         usage = result["usage"]
         if usage["prompt_tokens"] > self.context:
             raise ValueError(f"Prompt exceeds budget: {usage['prompt_tokens']}")
+        return result, usage, duration, attempt
+
+    def generate(self, prompt, limit):
+        result, usage, duration, retries = self._chat(prompt, limit, response_format={"type": "json_object"})
+        choice = result["choices"][0]
+        return dict(model=self.name, resolved_model=result["model"], backend="api",
+                    prompt=prompt, raw=choice["message"]["content"] or "", seconds=duration,
+                    input=usage["prompt_tokens"], output=usage["completion_tokens"],
+                    finish=choice.get("finish_reason"), retries=retries)
+
+    def choose(self, prompt, n):
+        result, usage, duration, _ = self._chat(prompt, 1, logprobs=True, top_logprobs=20)
         choice = result["choices"][0]
         top = choice["logprobs"]["content"][0]["top_logprobs"]
         scores = {item["token"]: math.exp(item["logprob"]) for item in top}
