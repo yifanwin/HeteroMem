@@ -128,8 +128,8 @@ def view(ep, role, advice=""):
     return View(chat(worker, lines + menu), shown, tasks, candidates, assignment_ready=available), moves
 
 
-def challenge(ep, proposal, d):
-    """Compare competing inputs, or revisit a device after two consecutive rejections."""
+def conflict(ep, proposal, role):
+    """Identify conflicting evidence or two consecutive rejections."""
     moves, book = ep.moves, ep.book
     if not proposal or proposal.action not in ("tool_call", "use_item") or proposal not in moves:
         return
@@ -140,15 +140,24 @@ def challenge(ep, proposal, d):
     failed = len(previous) == 2 and all(e["error"] or not e["result"].get("ok", True) for e in previous)
     if failed:
         other = next((m for m in moves if m != proposal and m.action in ("tool_call", "use_item")), None)
-        if not other:
+        if not other and not ep.coordinated:
             return
         reason = "two_failures"
     else:
         other = moves[0]
         different = set(proposal.arguments.items()) ^ set(other.arguments.items())
-        if not any(book.facts[r].role not in ("*", d["role"]) for _, r in different):
+        if not any(book.facts[r].role not in ("*", role) for _, r in different):
             return
         reason = "cross_disagreement"
+    return reason, previous, other
+
+
+def challenge(ep, proposal, d):
+    problem = conflict(ep, proposal, d["role"])
+    if not problem:
+        return
+    reason, previous, other = problem
+    moves, book, node = ep.moves, ep.book, proposal.node_id
     pair = sorted([moves.index(proposal)+1, moves.index(other)+1])
     refs = list(dict.fromkeys(r for i in pair for r in moves[i-1].arguments.values()))
     lines = [f"Station {d['role']}. Goal {ep.room.goal}. Trigger {reason}. Worker pick {moves.index(proposal)+1}."]

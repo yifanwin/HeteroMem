@@ -8,7 +8,7 @@ import yaml
 from heteromem.setup_bench import ROOT
 from .batch import run_batch, score, stats
 
-VERSION = "v5.6"
+VERSION = "v5.7"
 OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 
@@ -17,7 +17,8 @@ def freeze(folder):
     cfg.update(profile="v4", suite="v4b", variant="v5", leader_version=VERSION)
     zones = json.loads((ROOT / "cases/v4b.json").read_text())
     arms = dict(large="Flash reviews Flash", small="Qwen reviews Qwen",
-                mixed="Flash reviews Qwen", independent="Qwen without review")
+                mixed="Flash reviews Qwen", independent="Qwen without review",
+                blind="Qwen reselects with Qwen review hidden")
     jobs = [(group, c, s) for s in range(3) for c in zones for group in arms]
     plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Mixed native wins > every other arm on the same pairs",
                 secondary="Remote cost and local inference time",
@@ -42,6 +43,8 @@ def check_openings(folder, pairs):
         local = [json.loads((folder/group/case/str(seed)/"trace.json").read_text())
                  for group in ("independent", "small", "mixed")]
         base = local[0]
+        if base["config"].get("leader_version") == "v5.7":
+            local.append(json.loads((folder/"blind"/case/str(seed)/"trace.json").read_text()))
         starts = []
         for t in local[1:]:
             first = next((d for d in t["decisions"] if d["review"]), None)
@@ -53,7 +56,7 @@ def check_openings(folder, pairs):
                 assert t["events"][:first["after"]] == base["events"][:first["after"]]
             else:
                 assert t["events"] == base["events"] and len(base["calls"]) == n
-        assert starts[0] == starts[1], (case, seed, starts)
+        assert all(start == starts[0] for start in starts), (case, seed, starts)
     print("Verified common Qwen openings:", len(pairs))
 
 
@@ -69,6 +72,7 @@ def team_scores(folder):
         assert not trace.get("plans")
         reviews = [c for c in calls if c["review"]]
         assert group != "independent" or not reviews
+        assert all(bool(c.get("hidden")) == (group == "blind") for c in reviews)
         for call in calls:
             assert call["review"] == (call["role"] == "expert") and call["role"] != "leader"
             flash = group == "large" or (group == "mixed" and call["review"])
@@ -78,7 +82,9 @@ def team_scores(folder):
         rows.append(dict(group=group, case=case, seed=trace["seed"], **stats(trace, reference),
                          shared_calls=sum(bool(c.get("shared")) for c in calls),
                          shared_seconds=sum(c["seconds"] for c in calls if c.get("shared")),
-                         reviews=len(reviews), valid_reviews=sum("error" not in c for c in reviews),
+                         reviews=len(reviews), valid_reviews=sum("action" in c for c in reviews),
+                         hidden_reviews=sum(bool(c.get("hidden")) for c in reviews),
+                         peer_routes=sum(d.get("team_review", False) for d in trace["decisions"]),
                          review_tokens=sum(c["input"] + c["output"] for c in reviews),
                          cross_disagreements=sum(d["review"] and d["trigger"] == "cross_disagreement"
                                                  for d in trace["decisions"]),
@@ -105,9 +111,9 @@ def main():
         raise ValueError("Plan belongs to another branch")
     if args.stage == "score":
         check_openings(folder, [(c,s) for g,c,s in plan["jobs"] if g=="mixed"])
-        score(plan, folder)
-        rows = team_scores(folder)
-        wins = {g: sum(row["won"] for row in rows if row["group"] == g) for g in plan["arms"]}
+        totals = score(plan, folder)
+        team_scores(folder)
+        wins = {g: totals[g]["won"] for g in plan["arms"]}
         print(primary_result(wins))
     else:
         run_batch(plan, folder, args.stage, args.shard, args.gpu_memory_utilization)

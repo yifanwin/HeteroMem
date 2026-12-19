@@ -51,7 +51,7 @@ class ReviewPolicy(ChatPolicy):
 
 def run(group, case, seed, path, zones, cfg, policies):
     room = Room(case, zones[case], f"{group}-{seed}")
-    if cfg.get("leader_version") == "v5.6" and group in ("small", "mixed"):
+    if cfg.get("leader_version") in ("v5.6", "v5.7") and group in ("small", "mixed", "blind"):
         source = path.parents[3] / "independent" / case / str(seed) / "trace.json"
         calls = json.loads(source.read_text())["calls"]
         policies = dict(policies, opening=ReplayPolicy(iter(calls), cfg["small"], cfg["context"]))
@@ -89,7 +89,7 @@ def run_batch(plan, folder, stage, shard, utilization):
         policies["small"] = LocalQueue()
         model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
     waves = [jobs]
-    if local and cfg.get("leader_version") == "v5.6":
+    if local and cfg.get("leader_version") in ("v5.6", "v5.7"):
         waves = [[j for j in jobs if j[0] == "independent"], [j for j in jobs if j[0] != "independent"]]
     with ThreadPoolExecutor(workers) as pool:
         for wave in waves:
@@ -111,7 +111,7 @@ def score(plan, folder):
         results[group, case, seed] = trace["stop"]
     if results.keys() != expected:
         raise ValueError(f"Missing {len(expected - results.keys())}, unexpected {len(results.keys() - expected)}")
-    evaluate(folder)
+    return evaluate(folder)
 
 
 def first_attempt(trace, request):

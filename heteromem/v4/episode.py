@@ -9,7 +9,7 @@ from .communication import Channel, VARIANTS
 from .context import actor_view, encode, review_view
 from .review import Question, question, recommendation
 from .tasks import validate
-from . import frontier, numbered
+from . import coordination, frontier, numbered
 from ..v5 import LEADERS, Leader
 
 
@@ -23,7 +23,10 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
-        self.paired_review = self.v5 and cfg.get("leader_version") == "v5.6"
+        self.coordinated = self.v5 and cfg.get("leader_version") == "v5.7"
+        self.paired_review = self.coordinated or (self.v5 and cfg.get("leader_version") == "v5.6")
+        if self.coordinated and group == "blind":
+            self.expert = self.actor
         self.opening = policies.get("opening")
         self.selective = self.paired_review or (self.v5 and cfg.get("leader_version") == "v5.5")
         self.numbered = self.selective or (self.v5 and cfg.get("leader_version") == "v5.4")
@@ -92,7 +95,8 @@ class Episode(AutonomousEpisode):
         if self.paired_review:
             if self.group == "independent":
                 return proposal
-            challenge = numbered.challenge(self, proposal, d)
+            reviewer = coordination if self.coordinated else numbered
+            challenge = reviewer.challenge(self, proposal, d)
             if not challenge:
                 return proposal
             q, messages = challenge
@@ -127,6 +131,35 @@ class Episode(AutonomousEpisode):
         result.update(role="expert", review=True, retrieved=q.refs)
         self.calls.append(result)
         d.update(review=True, expert_call=len(self.calls), team_review=team)
+        if self.coordinated:
+            advice = self.coordination_advice(result, proposal, d)
+        else:
+            advice = self.review_advice(result, q, d, team)
+            if advice is None:
+                d["final_call"] = d["actor_call"]
+                return proposal
+        final = self.call(d["role"], advice=advice)
+        d.update(final_call=len(self.calls), retrieved=self.calls[-1]["retrieved"])
+        return final
+
+    def coordination_advice(self, result, proposal, d):
+        neutral = "Reconsider your proposal once. Choose a current local action independently."
+        if self.group == "blind" or self.cfg.get("hide_advice"):
+            result["hidden"] = True
+            return neutral
+        try:
+            item, basis = coordination.recommendation(result["raw"], self.review_options)
+        except ValueError as exc:
+            result["error"] = str(exc)[:160]
+            return neutral
+        result.update(action=asdict(item.move), basis=basis)
+        if item.role != d["role"]:
+            d.update(proposer=d["role"], role=item.role, team_review=True)
+            self.waiting.discard(item.role)
+            return f"Station {d['proposer']} needs upstream evidence for {proposal.node_id}. " + basis
+        return basis
+
+    def review_advice(self, result, q, d, team):
         try:
             if self.paired_review:
                 move, basis = numbered.advice_choice(result["raw"], self.moves, d["review_choices"])
@@ -136,18 +169,13 @@ class Episode(AutonomousEpisode):
         except ValueError as exc:
             result["error"] = str(exc)[:160]
             if self.paired_review:
-                d["final_call"] = d["actor_call"]
-                return proposal
-            advice = "Invalid review. Decide independently."
-        else:
-            result.update(action=action, basis=basis)
-            if team:
-                d["proposer"], d["role"] = d["role"], action["target_agent"]
-                self.waiting.discard(d["role"])
-            advice = basis if self.paired_review else "Independent advice (verify and choose your own action): " + encode(action) + " " + basis
-        final = self.call(d["role"], advice=advice)
-        d.update(final_call=len(self.calls), retrieved=self.calls[-1]["retrieved"])
-        return final
+                return None
+            return "Invalid review. Decide independently."
+        result.update(action=action, basis=basis)
+        if team:
+            d["proposer"], d["role"] = d["role"], action["target_agent"]
+            self.waiting.discard(d["role"])
+        return basis if self.paired_review else "Independent advice (verify and choose your own action): " + encode(action) + " " + basis
 
     def apply(self, role, action, d):
         if self.channel:
@@ -181,6 +209,8 @@ class Episode(AutonomousEpisode):
                 elif answer_candidate(self.book, self.room.goal, event["published"]):
                     # Even a bonus investigation may need one more turn to submit.
                     self.priority, self.bonus = role, False
+            if self.coordinated and d.get("team_review") and not self.priority and event["published"] and not event["error"]:
+                self.priority, self.bonus = d["proposer"], False
         if self.leader:
             self.leader.observe(self, role, action, d)
         if self.channel:

@@ -42,6 +42,40 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_peer_advice_and_blind_reselection(self):
+        cfg = dict(CFG, leader_version="v5.7", max_calls=23)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for group in ("independent", "small", "mixed", "large", "blind"):
+                path = folder / group / CASE / "0" / "trace.json"
+                replies = [dict(choice=1)] * 23
+                reviewer = dict(choice=10, reason="Check source")
+                if group == "blind":
+                    replies[21] = reviewer
+                policies = dict(small=Sequence("small", replies),
+                                large=Sequence("large", [reviewer] if group == "mixed" else replies))
+                run(group, CASE, 0, path, {CASE: ZONES}, cfg, policies)
+                t = json.loads(path.read_text())
+                verify(t, ZONES)
+                d = t["decisions"][-1]
+                prompt = t["calls"][-1]["prompt"][1]["content"]
+                if group == "mixed":
+                    self.assertIn([10, "C", 2], d["peer_choices"])
+                    self.assertEqual(d["role"], "C")
+                    self.assertNotEqual(d["role"], d["proposer"])
+                    self.assertIn("local choice 2. Check source", prompt)
+                    self.assertNotEqual(t["calls"][-2]["action"], d["chosen"])
+                if group == "blind":
+                    self.assertTrue(t["calls"][-2]["hidden"])
+                    self.assertNotIn("Check source", prompt)
+                    self.assertNotIn("Review suggests", prompt)
+                    self.assertEqual(d["role"], t["calls"][-3]["role"])
+                    self.assertEqual(d["final_call"], 23)
+            check_openings(folder, [(CASE, 0)])
+            rows = {r["group"]:r for r in team_scores(folder)}
+            self.assertEqual(rows["blind"]["hidden_reviews"], 1)
+            self.assertEqual(rows["mixed"]["peer_routes"], 1)
+
     def test_shared_proposal_then_review_and_free_worker_choice(self):
         cfg = dict(CFG, leader_version="v5.6", max_calls=23)
         with TemporaryDirectory() as tmp:
@@ -92,7 +126,7 @@ class TestV5(unittest.TestCase):
         self.assertIn("FAIL", primary_result(wins))
         wins["mixed"] = 18
         self.assertIn("PASS", primary_result(wins))
-        for group in ("large", "small", "independent"):
+        for group in ("large", "small", "independent", "blind"):
             self.assertIn("FAIL", primary_result(dict(wins, **{group:19})))
 
     def test_selective_leader_waits_for_stalled_work(self):
@@ -177,7 +211,7 @@ class TestV5(unittest.TestCase):
             freeze(folder)
             plan = json.loads((folder / "plan.json").read_text())
             pairs = {(case, seed) for group, case, seed in plan["jobs"]}
-            self.assertEqual((len(pairs), len(plan["jobs"])), (36, 144))
+            self.assertEqual((len(pairs), len(plan["jobs"])), (36, 180))
             run_batch(plan, folder, "large", (0, 36), .72)
             local.assert_not_called()
             self.assertEqual(run.call_count, 1)
@@ -186,7 +220,7 @@ class TestV5(unittest.TestCase):
             self.assertEqual(run.call_args_list[1].args[0], "independent")
             local.assert_called_once()
             self.assertCountEqual([c.args[0] for c in run.call_args_list],
-                                  ["large", "small", "mixed", "independent"])
+                                  ["large", "small", "mixed", "independent", "blind"])
             self.assertEqual(len({c.args[1:3] for c in run.call_args_list}), 1)
 
     def test_routing(self):
