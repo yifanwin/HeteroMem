@@ -2,6 +2,7 @@
 from dataclasses import asdict
 
 from ..environment import ROLES
+from ..v3.context import answer_candidate
 from ..v3.episode import Episode as AutonomousEpisode
 from ..v3.protocol import parse
 from .communication import Channel, VARIANTS
@@ -22,7 +23,8 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
-        self.numbered = self.v5 and cfg.get("leader_version") == "v5.4"
+        self.selective = self.v5 and cfg.get("leader_version") == "v5.5"
+        self.numbered = self.selective or (self.v5 and cfg.get("leader_version") == "v5.4")
         self.leader = Leader() if self.v5 and group in LEADERS else None
         self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
 
@@ -30,7 +32,7 @@ class Episode(AutonomousEpisode):
         return self.book.events[-self.cfg["recent"]:] if self.group == "recent" else self.book.events
 
     def next_role(self):
-        if self.leader:
+        if self.leader and not (self.selective and self.priority):
             self.leader.plan(self)
         if self.cfg.get("variant") == "frontier":
             role, self.moves = frontier.schedule(self)
@@ -65,7 +67,7 @@ class Episode(AutonomousEpisode):
         self.calls.append(result)
         try:
             if self.numbered:
-                action = numbered.decode(result["raw"], moves)
+                action = numbered.decode(result["raw"], moves, accept_digits=self.selective)
             elif self.cfg.get("variant") == "frontier":
                 action = frontier.decode(self, role, result["raw"])
             else:
@@ -154,7 +156,11 @@ class Episode(AutonomousEpisode):
                         if not self.priority or n == self.room.goal:
                             self.priority = r
             if event["node"] == self.room.goal and event["published"] and not event["error"]:
-                self.priority = role
+                if not self.selective:
+                    self.priority = role
+                elif answer_candidate(self.book, self.room.goal, event["published"]):
+                    # Even a bonus investigation may need one more turn to submit.
+                    self.priority, self.bonus = role, False
         if self.leader:
             self.leader.observe(self, role, action, d)
         if self.channel:

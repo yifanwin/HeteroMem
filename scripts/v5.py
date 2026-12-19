@@ -8,7 +8,7 @@ import yaml
 from heteromem.setup_bench import ROOT
 from .batch import run_batch, score, stats
 
-VERSION = "v5.4"
+VERSION = "v5.5"
 OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 

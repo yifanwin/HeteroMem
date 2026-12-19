@@ -26,9 +26,9 @@ CFG = dict(yaml.safe_load((ROOT / "configs/v4.yaml").read_text()), profile="v4",
 PLAN = dict(goal="Find the inputs", first="B", assign={"A": {"pick": 1}, "B": {"pick": 5}})
 
 
-def episode(group="mixed"):
+def episode(group="mixed", **overrides):
     policies = {s:Mock(name=s) for s in ("small", "large")}
-    return Episode(Room(CASE, ZONES, "v5-test"), CFG.copy(), group, policies, 0)
+    return Episode(Room(CASE, ZONES, "v5-test"), dict(CFG, **overrides), group, policies, 0)
 
 
 class Sequence:
@@ -42,6 +42,46 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_selective_leader_waits_for_stalled_work(self):
+        ep = episode(leader_version="v5.5")
+        ep.decisions = [{} for _ in range(12)]
+        self.assertEqual(ep.leader.reason(ep), "pending")
+        ep.leader.last = 6
+        ep.decisions[-2:] = [{"invalid":"bad number"}] * 2
+        self.assertEqual(ep.leader.reason(ep), "stalled")
+        ep.apply("A", Action("investigate", "container_1"), ep.decisions[-3])
+        ep.decisions[-3]["after"] = 0
+        self.assertEqual(ep.leader.reason(ep), "")
+        ep.waiting.update("ABC")
+        self.assertEqual(ep.leader.reason(ep), "blocked")
+        ep.cfg["max_reviews"] = 0
+        self.assertEqual(ep.leader.reason(ep), "")
+
+    def test_goal_found_on_bonus_can_submit_before_replanning(self):
+        ep = episode(leader_version="v5.5")
+        ep.room.goal = "container_1"
+        ep.bonus, ep.rotation = True, "A"
+        with patch.object(ep.room, "act", return_value=dict(content={"content":"result"})):
+            ep.apply("A", Action("investigate", ep.room.goal), {})
+        with patch.object(ep.leader, "plan") as plan:
+            self.assertEqual(ep.next_role(), "A")
+            plan.assert_not_called()
+        self.assertEqual(numbered.view(ep, "A")[1][0], Action("submit_answer", ep.room.goal,
+                                                             {"answer":"E1.content"}))
+        self.assertEqual(len(ep.book.events), 1)
+        self.assertEqual(ep.next_role(), "B")
+
+    def test_empty_menu_offers_numbered_wait(self):
+        ep = episode(leader_version="v5.5")
+        ep.room.visible["A"].clear()
+        view, moves = numbered.view(ep, "A")
+        self.assertEqual(moves, [Action("wait")])
+        self.assertIn("1. wait", view.messages[1]["content"])
+        self.assertEqual(numbered.decode('{"choice":"1"}', moves, accept_digits=True), Action("wait"))
+        for bad in ('{"choice":"-1"}','{"choice":"0"}','{"choice":"2"}','{"choice":"1","action":"wait"}'):
+            with self.assertRaises(ValueError):
+                numbered.decode(bad, moves, accept_digits=True)
+
     def test_ordered_assignments_bind_current_owner(self):
         ep = episode()
         _, choices, refs = ep.leader.view(ep, "initial")

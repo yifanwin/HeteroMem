@@ -50,9 +50,27 @@ class Leader:
             if self.history and self.history[-1]["after"] == len(ep.book.events):
                 return ""
             return "blocked" if len(ep.decisions) > self.last else ""
+        elapsed = len(ep.decisions) - self.last
+        if ep.selective:
+            if elapsed < 6:
+                return ""
+            # Let discovery and confirmed progress proceed without a new team plan.
+            failures = 0
+            for d in ep.decisions[-6:]:
+                if "event" not in d:
+                    failures += "invalid" in d
+                    continue
+                event = ep.book.events[d["after"]]
+                if d.get("revealed") or "confirmed" in event["changes"].values():
+                    return ""
+                if event["op"] == "investigate" and not event["error"] and not d.get("repeated"):
+                    return ""
+                failures += bool(event["error"] or d.get("repeated"))
+            if failures >= 2:
+                return "stalled"
+            return "pending" if elapsed >= 12 else ""
         if not self.history:
             return "initial" if len(ep.book.interfaces) >= 6 or len(ep.decisions) >= 10 else ""
-        elapsed = len(ep.decisions) - self.last
         if elapsed < 6:
             return ""
         # Release the last two slots as either resource runs down.
@@ -84,6 +102,9 @@ class Leader:
         lines = [f"Goal device {ep.room.goal}. Trigger {reason}. Remaining steps/calls/plans "
                  f"{ep.cfg['max_steps']-len(book.events)}/{ep.cfg['max_calls']-len(ep.calls)}/"
                  f"{ep.cfg['max_reviews']-len(self.history)}"]
+        if ep.selective:
+            lines.append("Unblock one station. Prefer one pick for a missing upstream output. "
+                         "Keep working assignments. Review an unfinished task before replacing it.")
         if self.rejection:
             lines.append(f"Previous update rejected, nothing applied: {self.rejection}")
         if self.tasks:

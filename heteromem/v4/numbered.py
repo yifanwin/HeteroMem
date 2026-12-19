@@ -1,4 +1,4 @@
-"""Station-local choices for V5.4. The model still selects the move and the evidence."""
+"""Station-local choices. The worker selects the move and the evidence."""
 import json
 import random
 
@@ -13,6 +13,10 @@ from .tasks import tasks_for
 WORKER = """You control one station in a cooperative escape. Select ONE current menu entry by its integer number. Return a JSON object with key "choice". Do not copy an event ID or a device name into choice. You may add a short "reason".
 Submit a plausible goal output promptly. Inspect new devices, serve requests, and connect source clues to inputs. Earlier options are suggestions, not proof. Prefer new evidence from the source named in the clue over speculative retries. A pending output already exists. Check its origin before using it.
 You may instead send a complete local action JSON with action, node_id and arguments using displayed evidence IDs. If blocked, request missing evidence or return {"action":"wait","reason":"missing source"}."""
+
+RANKED_WORKER = """Choose one action at your station. Return only {"choice":1} for the recommended action, or replace 1 with another current menu number. Omit explanations.
+The first option is ranked using observed dependencies. Prefer it unless a specific clue, rejected input or team request supports a better choice. Submit a fresh goal output immediately, before unrelated work. If the only choice is wait, select it.
+You may also send a complete local action JSON with action, node_id and arguments using displayed evidence IDs."""
 
 
 def local_menu(ep, role, nodes, refs, tasks):
@@ -46,6 +50,8 @@ def local_menu(ep, role, nodes, refs, tasks):
         if (owner and owner != role and any(t in nodes for t in targets)
                 and role not in ep.requests.get((owner, node, field), "")):
             moves.append(Action("request_evidence", node, target_agent=owner, needed_field=field))
+    if ep.selective and not moves:
+        moves.append(Action("wait"))
     return moves, available
 
 
@@ -77,6 +83,9 @@ def view(ep, role):
     candidates = {}
     menu = ["Current choices (numbers change each turn):"]
     for index, move in enumerate(moves, 1):
+        if move.action == "wait":
+            menu.append(f"{index}. wait for new evidence")
+            continue
         if move.action == "request_evidence":
             detail = f"from {move.target_agent} for {move.needed_field}"
         else:
@@ -104,14 +113,17 @@ def view(ep, role):
             lines.append(line)
             shown.append(ref)
             space -= len(line)+1
-    return View(chat(WORKER, lines + menu), shown, tasks, candidates, assignment_ready=available), moves
+    worker = RANKED_WORKER if ep.selective else WORKER
+    return View(chat(worker, lines + menu), shown, tasks, candidates, assignment_ready=available), moves
 
 
-def decode(raw, moves):
+def decode(raw, moves, *, accept_digits=False):
     data = json.loads(raw)
     if not isinstance(data, dict) or "choice" not in data:
         return parse(raw)
     index = data["choice"]
+    if accept_digits and isinstance(index, str) and index.isascii() and index.isdecimal():
+        index = int(index)
     if type(index) is not int or not 1 <= index <= len(moves) or data.keys() - {"choice", "reason"}:
         raise ValueError("Select one current integer choice without action overrides.")
     return moves[index - 1]
