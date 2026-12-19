@@ -1,0 +1,56 @@
+{
+  "results": [
+    {
+      "id": "memory-pairs",
+      "value": "\"pair_both_comparable\": 48, \"pair_both_comparable_neither_matches\": 37",
+      "source": "reports/delivery/v5/aris-v5.6/choices.json",
+      "status": "verified",
+      "detail": "'\"pair_both_comparable\": 48, \"pair_both_comparable_neither_matches\": 37' found in reports/delivery/v5/aris-v5.6/choices.json"
+    },
+    {
+      "id": "memory-default",
+      "value": "\"proposal_matches\": 6, \"suggestion_matches\": 9, \"final_matches\": 7",
+      "source": "reports/delivery/v5/aris-v5.6/choices.json",
+      "status": "verified",
+      "detail": "'\"proposal_matches\": 6, \"suggestion_matches\": 9, \"final_matches\": 7' found in reports/delivery/v5/aris-v5.6/choices.json"
+    },
+    {
+      "id": "memory-menu",
+      "value": "\"only_elsewhere_in_menu\": 4, \"pair_match\": 11",
+      "source": "reports/delivery/v5/aris-v5.6/choices.json",
+      "status": "verified",
+      "detail": "'\"only_elsewhere_in_menu\": 4, \"pair_match\": 11' found in reports/delivery/v5/aris-v5.6/choices.json"
+    },
+    {
+      "id": "mixed-handoffs",
+      "value": "\"used\": 74, \"upstream_unavailable_used\": 45",
+      "source": "reports/delivery/v5/aris-v5.6/handoff_gaps.json",
+      "status": "verified",
+      "detail": "'\"used\": 74, \"upstream_unavailable_used\": 45' found in reports/delivery/v5/aris-v5.6/handoff_gaps.json"
+    },
+    {
+      "id": "mixed-missing",
+      "value": "\"never_produced\": 10, \"upstream_unavailable_never_produced\": 10",
+      "source": "reports/delivery/v5/aris-v5.6/handoff_gaps.json",
+      "status": "verified",
+      "detail": "'\"never_produced\": 10, \"upstream_unavailable_never_produced\": 10' found in reports/delivery/v5/aris-v5.6/handoff_gaps.json"
+    },
+    {
+      "id": "large-handoffs",
+      "value": "\"used\": 87, \"correct_used\": 34",
+      "source": "reports/delivery/v5/aris-v5.6/handoff_gaps.json",
+      "status": "verified",
+      "detail": "'\"used\": 87, \"correct_used\": 34' found in reports/delivery/v5/aris-v5.6/handoff_gaps.json"
+    },
+    {
+      "id": "v55-api",
+      "value": "\"deepseek-v4.1-flash-1214\": 885",
+      "source": "reports/delivery/v5/aris-v5.6/choices.json",
+      "status": "verified",
+      "detail": "'\"deepseek-v4.1-flash-1214\": 885' found in reports/delivery/v5/aris-v5.6/choices.json"
+    }
+  ],
+  "summary": {
+    "verified": 7
+  }
+}

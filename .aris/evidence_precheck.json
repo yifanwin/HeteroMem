@@ -1,0 +1,147 @@
+{
+  "results": [
+    {
+      "id": "v56-large",
+      "value": "\"large\": { \"won\": 25,",
+      "source": "outputs/qwen4-deepseek/v5.6/summary.json",
+      "status": "verified",
+      "detail": "'\"large\": { \"won\": 25,' found in outputs/qwen4-deepseek/v5.6/summary.json"
+    },
+    {
+      "id": "v56-small",
+      "value": "\"small\": { \"won\": 21,",
+      "source": "outputs/qwen4-deepseek/v5.6/summary.json",
+      "status": "verified",
+      "detail": "'\"small\": { \"won\": 21,' found in outputs/qwen4-deepseek/v5.6/summary.json"
+    },
+    {
+      "id": "v56-mixed",
+      "value": "\"mixed\": { \"won\": 22,",
+      "source": "outputs/qwen4-deepseek/v5.6/summary.json",
+      "status": "verified",
+      "detail": "'\"mixed\": { \"won\": 22,' found in outputs/qwen4-deepseek/v5.6/summary.json"
+    },
+    {
+      "id": "v56-independent",
+      "value": "\"independent\": { \"won\": 21,",
+      "source": "outputs/qwen4-deepseek/v5.6/summary.json",
+      "status": "verified",
+      "detail": "'\"independent\": { \"won\": 21,' found in outputs/qwen4-deepseek/v5.6/summary.json"
+    },
+    {
+      "id": "memory-large",
+      "value": "\"memory/large\": { \"won\": 11,",
+      "source": "outputs/qwen4-deepseek/v5.6/tiers.json",
+      "status": "verified",
+      "detail": "'\"memory/large\": { \"won\": 11,' found in outputs/qwen4-deepseek/v5.6/tiers.json"
+    },
+    {
+      "id": "memory-small",
+      "value": "\"memory/small\": { \"won\": 6,",
+      "source": "outputs/qwen4-deepseek/v5.6/tiers.json",
+      "status": "verified",
+      "detail": "'\"memory/small\": { \"won\": 6,' found in outputs/qwen4-deepseek/v5.6/tiers.json"
+    },
+    {
+      "id": "memory-mixed",
+      "value": "\"memory/mixed\": { \"won\": 6,",
+      "source": "outputs/qwen4-deepseek/v5.6/tiers.json",
+      "status": "verified",
+      "detail": "'\"memory/mixed\": { \"won\": 6,' found in outputs/qwen4-deepseek/v5.6/tiers.json"
+    },
+    {
+      "id": "memory-independent",
+      "value": "\"memory/independent\": { \"won\": 7,",
+      "source": "outputs/qwen4-deepseek/v5.6/tiers.json",
+      "status": "verified",
+      "detail": "'\"memory/independent\": { \"won\": 7,' found in outputs/qwen4-deepseek/v5.6/tiers.json"
+    },
+    {
+      "id": "remote-mixed",
+      "value": "0.0343845",
+      "source": "outputs/qwen4-deepseek/v5.6/summary.json",
+      "status": "verified",
+      "detail": "'0.0343845' found in outputs/qwen4-deepseek/v5.6/summary.json"
+    },
+    {
+      "id": "remote-large",
+      "value": "1.3628664999999995",
+      "source": "outputs/qwen4-deepseek/v5.6/summary.json",
+      "status": "verified",
+      "detail": "'1.3628664999999995' found in outputs/qwen4-deepseek/v5.6/summary.json"
+    },
+    {
+      "id": "first-policy",
+      "value": "('first', 'win'): 32",
+      "source": "outputs/qwen4-deepseek/v5.6/logs/controls.log",
+      "status": "verified",
+      "detail": "\"('first', 'win'): 32\" found in outputs/qwen4-deepseek/v5.6/logs/controls.log"
+    },
+    {
+      "id": "random-policy",
+      "value": "('random', 'win'): 10",
+      "source": "outputs/qwen4-deepseek/v5.6/logs/controls.log",
+      "status": "verified",
+      "detail": "\"('random', 'win'): 10\" found in outputs/qwen4-deepseek/v5.6/logs/controls.log"
+    },
+    {
+      "id": "replay",
+      "value": "Replayed 144 episodes.",
+      "source": "outputs/qwen4-deepseek/v5.6/logs/queue.log",
+      "status": "verified",
+      "detail": "'Replayed 144 episodes.' found in outputs/qwen4-deepseek/v5.6/logs/queue.log"
+    },
+    {
+      "id": "openings",
+      "value": "Verified common Qwen openings: 36",
+      "source": "outputs/qwen4-deepseek/v5.6/logs/queue.log",
+      "status": "verified",
+      "detail": "'Verified common Qwen openings: 36' found in outputs/qwen4-deepseek/v5.6/logs/queue.log"
+    },
+    {
+      "id": "primary",
+      "value": "Primary FAIL | mixed 22 vs large 25 | margin -3 wins",
+      "source": "outputs/qwen4-deepseek/v5.6/logs/queue.log",
+      "status": "verified",
+      "detail": "'Primary FAIL | mixed 22 vs large 25 | margin -3 wins' found in outputs/qwen4-deepseek/v5.6/logs/queue.log"
+    },
+    {
+      "id": "first-opportunity-mixed",
+      "value": "\"correct\": 29, \"opportunities\": 29, \"ports\": 90,",
+      "source": "outputs/qwen4-deepseek/v5.6/tiers.json",
+      "status": "verified",
+      "detail": "'\"correct\": 29, \"opportunities\": 29, \"ports\": 90,' found in outputs/qwen4-deepseek/v5.6/tiers.json"
+    },
+    {
+      "id": "first-opportunity-large",
+      "value": "\"correct\": 34, \"opportunities\": 34, \"ports\": 90,",
+      "source": "outputs/qwen4-deepseek/v5.6/tiers.json",
+      "status": "verified",
+      "detail": "'\"correct\": 34, \"opportunities\": 34, \"ports\": 90,' found in outputs/qwen4-deepseek/v5.6/tiers.json"
+    },
+    {
+      "id": "memory-eventual-gap",
+      "value": "\"eventual\": 74, \"complete_win\": 6,",
+      "source": "outputs/qwen4-deepseek/v5.6/tiers.json",
+      "status": "verified",
+      "detail": "'\"eventual\": 74, \"complete_win\": 6,' found in outputs/qwen4-deepseek/v5.6/tiers.json"
+    },
+    {
+      "id": "mixed-permutation",
+      "value": "\"wins_by_order\": [ 8, 5, 9 ]",
+      "source": "reports/delivery/v5/aris-v5.6/measurements.json",
+      "status": "verified",
+      "detail": "'\"wins_by_order\": [ 8, 5, 9 ]' found in reports/delivery/v5/aris-v5.6/measurements.json"
+    },
+    {
+      "id": "mixed-drops-room",
+      "value": "\"leave_one_room_out_margin_range\": [ -5, -1 ]",
+      "source": "reports/delivery/v5/aris-v5.6/measurements.json",
+      "status": "verified",
+      "detail": "'\"leave_one_room_out_margin_range\": [ -5, -1 ]' found in reports/delivery/v5/aris-v5.6/measurements.json"
+    }
+  ],
+  "summary": {
+    "verified": 20
+  }
+}

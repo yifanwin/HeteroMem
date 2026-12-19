@@ -1,0 +1,859 @@
+{
+  "mixed": {
+    "total": {
+      "used": 74,
+      "upstream_unavailable_used": 45,
+      "correct_used": 29,
+      "late_unavailable": 11,
+      "never_produced": 10,
+      "upstream_unavailable_never_produced": 10,
+      "early_unavailable": 37,
+      "wins": 6,
+      "produced_unused": 6,
+      "upstream_unavailable_produced_unused": 2,
+      "unused_source_after_last_review": 5,
+      "miss_first_after_last_review": 4,
+      "not_attempted_produced_unused": 4
+    },
+    "pairs": {
+      "0284d300/0": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "correct_used": 2,
+          "late_unavailable": 2,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "early_unavailable": 2,
+          "wins": 0
+        },
+        "review_after_steps": [
+          16,
+          19,
+          22,
+          26
+        ],
+        "steps": 80
+      },
+      "0284d300/1": {
+        "counts": {
+          "used": 3,
+          "upstream_unavailable_used": 1,
+          "late_unavailable": 5,
+          "correct_used": 2,
+          "produced_unused": 2,
+          "upstream_unavailable_produced_unused": 2,
+          "unused_source_after_last_review": 2,
+          "miss_first_after_last_review": 4,
+          "never_produced": 4,
+          "upstream_unavailable_never_produced": 4,
+          "early_unavailable": 2,
+          "wins": 0
+        },
+        "review_after_steps": [
+          13,
+          16,
+          19,
+          20
+        ],
+        "steps": 80
+      },
+      "0284d300/2": {
+        "counts": {
+          "used": 9,
+          "correct_used": 4,
+          "upstream_unavailable_used": 5,
+          "late_unavailable": 3,
+          "early_unavailable": 1,
+          "wins": 1
+        },
+        "review_after_steps": [
+          12,
+          15,
+          16,
+          18
+        ],
+        "steps": 77
+      },
+      "954a7e3c/0": {
+        "counts": {
+          "used": 5,
+          "correct_used": 2,
+          "upstream_unavailable_used": 3,
+          "early_unavailable": 3,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "unused_source_after_last_review": 1,
+          "never_produced": 1,
+          "upstream_unavailable_never_produced": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          12,
+          24,
+          25,
+          26
+        ],
+        "steps": 80
+      },
+      "954a7e3c/1": {
+        "counts": {
+          "used": 5,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 5,
+          "correct_used": 1,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "unused_source_after_last_review": 1,
+          "never_produced": 1,
+          "upstream_unavailable_never_produced": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          21,
+          23,
+          39,
+          43
+        ],
+        "steps": 80
+      },
+      "954a7e3c/2": {
+        "counts": {
+          "used": 5,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 4,
+          "correct_used": 1,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "unused_source_after_last_review": 1,
+          "never_produced": 1,
+          "upstream_unavailable_never_produced": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          17,
+          29,
+          31,
+          35
+        ],
+        "steps": 80
+      },
+      "bdececa9/0": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "early_unavailable": 5,
+          "correct_used": 2,
+          "wins": 1
+        },
+        "review_after_steps": [
+          29,
+          30,
+          33,
+          34
+        ],
+        "steps": 61
+      },
+      "bdececa9/1": {
+        "counts": {
+          "used": 5,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 5,
+          "correct_used": 1,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "never_produced": 1,
+          "upstream_unavailable_never_produced": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          24,
+          31,
+          35,
+          38
+        ],
+        "steps": 80
+      },
+      "bdececa9/2": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 4,
+          "correct_used": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          28,
+          30,
+          33,
+          37
+        ],
+        "steps": 62
+      },
+      "e1cd57a7/0": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "early_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          18,
+          23,
+          25,
+          27
+        ],
+        "steps": 51
+      },
+      "e1cd57a7/1": {
+        "counts": {
+          "used": 7,
+          "correct_used": 2,
+          "upstream_unavailable_used": 5,
+          "late_unavailable": 1,
+          "early_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          10,
+          11,
+          15,
+          16
+        ],
+        "steps": 49
+      },
+      "e1cd57a7/2": {
+        "counts": {
+          "used": 7,
+          "correct_used": 5,
+          "upstream_unavailable_used": 2,
+          "wins": 1
+        },
+        "review_after_steps": [
+          11,
+          20,
+          23,
+          25
+        ],
+        "steps": 45
+      }
+    }
+  },
+  "large": {
+    "total": {
+      "used": 87,
+      "correct_used": 34,
+      "upstream_unavailable_used": 53,
+      "early_unavailable": 38,
+      "wins": 11,
+      "late_unavailable": 10,
+      "produced_unused": 2,
+      "upstream_unavailable_produced_unused": 1,
+      "unused_source_after_last_review": 2,
+      "not_attempted_produced_unused": 1,
+      "never_produced": 1,
+      "upstream_unavailable_never_produced": 1,
+      "miss_first_after_last_review": 1
+    },
+    "pairs": {
+      "0284d300/0": {
+        "counts": {
+          "used": 9,
+          "correct_used": 4,
+          "upstream_unavailable_used": 5,
+          "early_unavailable": 2,
+          "wins": 1
+        },
+        "review_after_steps": [
+          14,
+          17,
+          24,
+          34
+        ],
+        "steps": 57
+      },
+      "0284d300/1": {
+        "counts": {
+          "used": 9,
+          "upstream_unavailable_used": 6,
+          "early_unavailable": 3,
+          "correct_used": 3,
+          "late_unavailable": 2,
+          "wins": 1
+        },
+        "review_after_steps": [
+          14,
+          18,
+          21,
+          34
+        ],
+        "steps": 77
+      },
+      "0284d300/2": {
+        "counts": {
+          "used": 9,
+          "upstream_unavailable_used": 6,
+          "early_unavailable": 3,
+          "correct_used": 3,
+          "late_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          15,
+          19,
+          22,
+          26
+        ],
+        "steps": 67
+      },
+      "954a7e3c/0": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 4,
+          "correct_used": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          28,
+          30,
+          32,
+          33
+        ],
+        "steps": 66
+      },
+      "954a7e3c/1": {
+        "counts": {
+          "used": 4,
+          "upstream_unavailable_used": 2,
+          "early_unavailable": 2,
+          "correct_used": 2,
+          "produced_unused": 2,
+          "upstream_unavailable_produced_unused": 1,
+          "unused_source_after_last_review": 2,
+          "not_attempted_produced_unused": 1,
+          "never_produced": 1,
+          "upstream_unavailable_never_produced": 1,
+          "late_unavailable": 1,
+          "miss_first_after_last_review": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          14,
+          17,
+          19,
+          20
+        ],
+        "steps": 80
+      },
+      "954a7e3c/2": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "early_unavailable": 5,
+          "correct_used": 2,
+          "wins": 1
+        },
+        "review_after_steps": [
+          29,
+          32,
+          36,
+          38
+        ],
+        "steps": 75
+      },
+      "bdececa9/0": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 6,
+          "early_unavailable": 4,
+          "late_unavailable": 2,
+          "correct_used": 1,
+          "wins": 1
+        },
+        "review_after_steps": [
+          23,
+          26,
+          29,
+          31
+        ],
+        "steps": 66
+      },
+      "bdececa9/1": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "early_unavailable": 3,
+          "correct_used": 2,
+          "late_unavailable": 1,
+          "wins": 1
+        },
+        "review_after_steps": [
+          21,
+          21,
+          22,
+          23
+        ],
+        "steps": 75
+      },
+      "bdececa9/2": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 3,
+          "correct_used": 3,
+          "late_unavailable": 1,
+          "wins": 1
+        },
+        "review_after_steps": [
+          27,
+          29,
+          32,
+          35
+        ],
+        "steps": 78
+      },
+      "e1cd57a7/0": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "early_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          20,
+          25,
+          27,
+          29
+        ],
+        "steps": 48
+      },
+      "e1cd57a7/1": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "early_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          23,
+          28,
+          30,
+          31
+        ],
+        "steps": 52
+      },
+      "e1cd57a7/2": {
+        "counts": {
+          "used": 7,
+          "correct_used": 3,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          22,
+          24,
+          27,
+          28
+        ],
+        "steps": 49
+      }
+    }
+  },
+  "small": {
+    "total": {
+      "used": 76,
+      "upstream_unavailable_used": 45,
+      "correct_used": 31,
+      "late_unavailable": 10,
+      "never_produced": 10,
+      "upstream_unavailable_never_produced": 10,
+      "early_unavailable": 37,
+      "wins": 6,
+      "produced_unused": 4,
+      "upstream_unavailable_produced_unused": 1,
+      "unused_source_after_last_review": 4,
+      "miss_first_after_last_review": 1,
+      "not_attempted_produced_unused": 3
+    },
+    "pairs": {
+      "0284d300/0": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "correct_used": 2,
+          "late_unavailable": 2,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "early_unavailable": 2,
+          "wins": 0
+        },
+        "review_after_steps": [
+          16,
+          19,
+          22,
+          26
+        ],
+        "steps": 80
+      },
+      "0284d300/1": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "late_unavailable": 3,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "early_unavailable": 2,
+          "wins": 0
+        },
+        "review_after_steps": [
+          13,
+          16,
+          19,
+          20
+        ],
+        "steps": 80
+      },
+      "0284d300/2": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "late_unavailable": 3,
+          "produced_unused": 1,
+          "upstream_unavailable_produced_unused": 1,
+          "unused_source_after_last_review": 1,
+          "never_produced": 1,
+          "upstream_unavailable_never_produced": 1,
+          "early_unavailable": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          12,
+          15,
+          16,
+          18
+        ],
+        "steps": 80
+      },
+      "954a7e3c/0": {
+        "counts": {
+          "used": 4,
+          "correct_used": 2,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "late_unavailable": 1,
+          "miss_first_after_last_review": 1,
+          "upstream_unavailable_used": 2,
+          "early_unavailable": 3,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "unused_source_after_last_review": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          12,
+          15,
+          19,
+          25
+        ],
+        "steps": 80
+      },
+      "954a7e3c/1": {
+        "counts": {
+          "used": 5,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 5,
+          "correct_used": 1,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "unused_source_after_last_review": 1,
+          "never_produced": 1,
+          "upstream_unavailable_never_produced": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          21,
+          23,
+          30,
+          31
+        ],
+        "steps": 80
+      },
+      "954a7e3c/2": {
+        "counts": {
+          "used": 4,
+          "upstream_unavailable_used": 3,
+          "early_unavailable": 4,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "correct_used": 1,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "unused_source_after_last_review": 1,
+          "wins": 0
+        },
+        "review_after_steps": [
+          17,
+          28,
+          35,
+          38
+        ],
+        "steps": 80
+      },
+      "bdececa9/0": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "early_unavailable": 5,
+          "correct_used": 2,
+          "wins": 1
+        },
+        "review_after_steps": [
+          29,
+          30,
+          33,
+          34
+        ],
+        "steps": 57
+      },
+      "bdececa9/1": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "early_unavailable": 5,
+          "correct_used": 2,
+          "wins": 1
+        },
+        "review_after_steps": [
+          24,
+          28,
+          31,
+          34
+        ],
+        "steps": 58
+      },
+      "bdececa9/2": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 4,
+          "early_unavailable": 4,
+          "correct_used": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          28,
+          30,
+          33,
+          36
+        ],
+        "steps": 61
+      },
+      "e1cd57a7/0": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "early_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          18,
+          23,
+          25,
+          27
+        ],
+        "steps": 51
+      },
+      "e1cd57a7/1": {
+        "counts": {
+          "used": 7,
+          "correct_used": 2,
+          "upstream_unavailable_used": 5,
+          "late_unavailable": 1,
+          "early_unavailable": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          10,
+          11,
+          15,
+          16
+        ],
+        "steps": 66
+      },
+      "e1cd57a7/2": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "wins": 1
+        },
+        "review_after_steps": [
+          11,
+          17,
+          19,
+          20
+        ],
+        "steps": 48
+      }
+    }
+  },
+  "independent": {
+    "total": {
+      "used": 74,
+      "correct_used": 33,
+      "upstream_unavailable_used": 41,
+      "never_produced": 12,
+      "upstream_unavailable_never_produced": 12,
+      "wins": 7,
+      "produced_unused": 4,
+      "upstream_unavailable_produced_unused": 1,
+      "not_attempted_produced_unused": 3
+    },
+    "pairs": {
+      "0284d300/0": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "wins": 0
+        },
+        "review_after_steps": [],
+        "steps": 80
+      },
+      "0284d300/1": {
+        "counts": {
+          "used": 9,
+          "correct_used": 4,
+          "upstream_unavailable_used": 5,
+          "wins": 1
+        },
+        "review_after_steps": [],
+        "steps": 72
+      },
+      "0284d300/2": {
+        "counts": {
+          "used": 4,
+          "correct_used": 4,
+          "produced_unused": 1,
+          "upstream_unavailable_produced_unused": 1,
+          "never_produced": 4,
+          "upstream_unavailable_never_produced": 4,
+          "wins": 0
+        },
+        "review_after_steps": [],
+        "steps": 80
+      },
+      "954a7e3c/0": {
+        "counts": {
+          "used": 4,
+          "correct_used": 2,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "upstream_unavailable_used": 2,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "wins": 0
+        },
+        "review_after_steps": [],
+        "steps": 80
+      },
+      "954a7e3c/1": {
+        "counts": {
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "used": 4,
+          "upstream_unavailable_used": 3,
+          "correct_used": 1,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "wins": 0
+        },
+        "review_after_steps": [],
+        "steps": 80
+      },
+      "954a7e3c/2": {
+        "counts": {
+          "used": 4,
+          "upstream_unavailable_used": 3,
+          "never_produced": 2,
+          "upstream_unavailable_never_produced": 2,
+          "correct_used": 1,
+          "produced_unused": 1,
+          "not_attempted_produced_unused": 1,
+          "wins": 0
+        },
+        "review_after_steps": [],
+        "steps": 80
+      },
+      "bdececa9/0": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "correct_used": 2,
+          "wins": 1
+        },
+        "review_after_steps": [],
+        "steps": 76
+      },
+      "bdececa9/1": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 5,
+          "correct_used": 2,
+          "wins": 1
+        },
+        "review_after_steps": [],
+        "steps": 72
+      },
+      "bdececa9/2": {
+        "counts": {
+          "used": 7,
+          "upstream_unavailable_used": 4,
+          "correct_used": 3,
+          "wins": 1
+        },
+        "review_after_steps": [],
+        "steps": 61
+      },
+      "e1cd57a7/0": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "wins": 1
+        },
+        "review_after_steps": [],
+        "steps": 49
+      },
+      "e1cd57a7/1": {
+        "counts": {
+          "used": 7,
+          "correct_used": 2,
+          "upstream_unavailable_used": 5,
+          "wins": 1
+        },
+        "review_after_steps": [],
+        "steps": 47
+      },
+      "e1cd57a7/2": {
+        "counts": {
+          "used": 7,
+          "correct_used": 4,
+          "upstream_unavailable_used": 3,
+          "wins": 1
+        },
+        "review_after_steps": [],
+        "steps": 55
+      }
+    }
+  }
+}

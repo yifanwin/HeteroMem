@@ -1,0 +1,83 @@
+{
+  "audit_skill": "experiment-audit",
+  "date": "2026-12-20",
+  "project": "HeteroMem",
+  "version": "v5.6",
+  "verdict": "WARN",
+  "integrity_status": "warn",
+  "overall_verdict": "warn",
+  "reason_code": "limited_scope_and_two_won_sources",
+  "summary": "本批计分一致。复用开发题单，主判与逐局分数取自两个字段。",
+  "generated_at": "2026-12-19T16:26:05Z",
+  "trace_path": ".aris/traces/experiment-audit/2026-12-20_run01",
+  "agent_id": "/root/aris_audit",
+  "executor_model": "GPT-6 (inherited Codex session)",
+  "executor_family": "openai",
+  "reviewer_model": "inherited Codex (GPT-6 family)",
+  "reviewer_family": "openai",
+  "reviewer_reasoning": "ultra",
+  "review_independence": "same-family",
+  "acceptance_status": "provisional",
+  "checks": {
+    "gt_provenance": {
+      "status": "pass",
+      "details": "原生提交反馈，参考路径仅离线使用"
+    },
+    "score_normalization": {
+      "status": "pass",
+      "details": "每组分母36，成本基于配置"
+    },
+    "result_existence": {
+      "status": "pass",
+      "details": "144局四组、72局无模型对照及共享开局记录可追溯"
+    },
+    "dead_code": {
+      "status": "warn",
+      "details": "主判使用stop，逐局表使用原生提交事件，本批无差异"
+    },
+    "scope": {
+      "status": "warn",
+      "details": "12关各3排列，参与过开发，不能推断新题效果"
+    },
+    "eval_type": "simulation_only",
+    "native_target": "dataset_provided",
+    "supplemental_coverage": {
+      "status": "warn",
+      "details": "复核参考匹配率只反映离线参考路径。已将菜单对外改选次数与额外命中拆开。"
+    }
+  },
+  "claims": [
+    {
+      "id": "strict_lead",
+      "impact": "unsupported"
+    },
+    {
+      "id": "historical_improvement",
+      "impact": "needs_qualifier"
+    },
+    {
+      "id": "remote_savings",
+      "impact": "supported_for_configured_rates"
+    },
+    {
+      "id": "reviewer_causal_gain",
+      "impact": "unsupported"
+    },
+    {
+      "id": "retrieval_failure",
+      "impact": "unsupported"
+    }
+  ],
+  "claim_review": {
+    "claim_supported": "no",
+    "confidence": "high_for_this_batch",
+    "trace_path": ".aris/traces/result-to-claim/2026-12-20_run01",
+    "route": "diagnostic_only",
+    "status": "provisional"
+  },
+  "evidence_checks": {
+    "main": 20,
+    "additional": 7,
+    "meaning": "existence_only"
+  }
+}

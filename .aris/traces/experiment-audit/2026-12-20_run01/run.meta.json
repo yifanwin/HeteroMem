@@ -1,0 +1,18 @@
+{
+  "skill": "experiment-audit",
+  "started_at": "2026-12-19T16:19:08Z",
+  "route": {
+    "backend": "codex",
+    "host": "codex",
+    "source": "host-default",
+    "model": "gpt-6-astra",
+    "effort": "ultra",
+    "transport": "native",
+    "fresh_tool": "spawn_agent",
+    "continuation_tool": "send_input"
+  },
+  "host": "codex",
+  "executor_family": "openai",
+  "executor_model": "GPT-6 (inherited Codex session)",
+  "trace_mode": "full"
+}

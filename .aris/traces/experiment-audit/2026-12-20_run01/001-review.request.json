@@ -1,0 +1,6 @@
+{
+  "purpose": "experiment-audit",
+  "reasoning_effort": "ultra",
+  "fork_turns": "none",
+  "prompt": "请独立进行 ARIS experiment-audit，限定 HeteroMem V5.6 四组结果、无模型对照、与 V5.5 的对照口径。只读文件，按项目规则给命令加合理 timeout，禁止写哈希或 SHA 校验，不调用外部服务，不跑模型，不改动项目，不委派。核对下列路径下的相关代码与数据，大表和逐局记录用脚本批量读取、只输出摘要。不要重新解决关卡。\n- 评估与追踪脚本 heteromem/evaluation.py、heteromem/v4/metrics.py、heteromem/audit.py、heteromem/reference.py、heteromem/environment.py、scripts/v5.py、scripts/batch.py，以及必要的 heteromem/v4/{episode,numbered}.py、third_party/AgentEscapeBench/server.py 原生判分入口。\n- 数据与配置 configs/v4.yaml、cases/v4b.json、outputs/reference/、outputs/qwen4-deepseek/v5.6/{plan.json,episodes.csv,team.csv,summary.json,tiers.json,controls.jsonl,logs/controls.py,logs/queue.log,*/*/*/trace.json} 和 outputs/qwen4-deepseek/v5.5/episodes.csv。\n- 主张 README.md、reports/delivery/v5/V5.6配对实验.md。\n请按 A 真值和环境反馈来源及泄漏，B 归一化及分母、成本，C 逐局可追溯性及报告数字，D 评估代码实际调用，E 范围和可复现性，F 评估类型，逐项给 PASS/WARN/FAIL、文件和行号证据、明确总评、风险、修复建议与对主张的影响。只审阅已有证据，标注未覆盖项。返回中文摘要，约 1100 字。"
+}

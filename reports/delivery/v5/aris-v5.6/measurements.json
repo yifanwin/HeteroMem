@@ -1,0 +1,937 @@
+{
+  "history": {
+    "v5": {
+      "source": "outputs/qwen4-deepseek/v5/episodes.csv",
+      "wins": {
+        "large": 25,
+        "small": 4,
+        "mixed": 14,
+        "independent": 8,
+        "expert": 11
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.092455,
+      "mixed_calls_remote": 144,
+      "mixed_local_s": 548.25,
+      "margin": -11
+    },
+    "v5.1": {
+      "source": "outputs/qwen4-deepseek/v5.1/episodes.csv",
+      "wins": {
+        "mixed": 6
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.0994825,
+      "mixed_calls_remote": 143,
+      "mixed_local_s": 772.2
+    },
+    "v5.2-a": {
+      "source": "outputs/qwen4-deepseek/v5.2-controls/v5.2-a/episodes.csv",
+      "wins": {
+        "large": 23,
+        "small": 7,
+        "mixed": 11
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.097419,
+      "mixed_calls_remote": 141,
+      "mixed_local_s": 619.56
+    },
+    "v5.2-b": {
+      "source": "outputs/qwen4-deepseek/v5.2-controls/v5.2-b/episodes.csv",
+      "wins": {
+        "large": 24,
+        "small": 11,
+        "mixed": 9
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.1023815,
+      "mixed_calls_remote": 144,
+      "mixed_local_s": 690.54
+    },
+    "v5.3": {
+      "source": "outputs/qwen4-deepseek/v5.3/episodes.csv",
+      "wins": {
+        "large": 19,
+        "small": 9,
+        "mixed": 10,
+        "independent": 11
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.118698,
+      "mixed_calls_remote": 142,
+      "mixed_local_s": 631.18,
+      "margin": -9
+    },
+    "v5.4": {
+      "source": "outputs/qwen4-deepseek/v5.4/episodes.csv",
+      "wins": {
+        "large": 13,
+        "small": 13,
+        "mixed": 13,
+        "independent": 16
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.112917,
+      "mixed_calls_remote": 139,
+      "mixed_local_s": 1159.43,
+      "margin": -3
+    },
+    "v5.5": {
+      "source": "outputs/qwen4-deepseek/v5.5/episodes.csv",
+      "wins": {
+        "large": 16,
+        "small": 15,
+        "mixed": 17,
+        "independent": 17
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.0783435,
+      "mixed_calls_remote": 77,
+      "mixed_local_s": 287.49,
+      "margin": 0
+    },
+    "v5.6": {
+      "source": "outputs/qwen4-deepseek/v5.6/episodes.csv",
+      "wins": {
+        "large": 25,
+        "small": 21,
+        "mixed": 22,
+        "independent": 21
+      },
+      "same_zones": true,
+      "mixed_remote_cny": 0.0343845,
+      "mixed_calls_remote": 133,
+      "mixed_local_s": 358.86,
+      "margin": -3
+    }
+  },
+  "summary": {
+    "large": {
+      "won": 25,
+      "wins_by_order": [
+        8,
+        7,
+        10
+      ],
+      "rate_pct": 69.44,
+      "sd_pp": 12.73,
+      "rooms_3of3": 7,
+      "rooms_0of3": 2
+    },
+    "small": {
+      "won": 21,
+      "wins_by_order": [
+        7,
+        6,
+        8
+      ],
+      "rate_pct": 58.33,
+      "sd_pp": 8.33,
+      "rooms_3of3": 6,
+      "rooms_0of3": 4
+    },
+    "mixed": {
+      "won": 22,
+      "wins_by_order": [
+        8,
+        5,
+        9
+      ],
+      "rate_pct": 61.11,
+      "sd_pp": 17.35,
+      "rooms_3of3": 5,
+      "rooms_0of3": 3
+    },
+    "independent": {
+      "won": 21,
+      "wins_by_order": [
+        6,
+        8,
+        7
+      ],
+      "rate_pct": 58.33,
+      "sd_pp": 8.33,
+      "rooms_3of3": 6,
+      "rooms_0of3": 4
+    },
+    "first": {
+      "won": 32,
+      "wins_by_order": [
+        11,
+        10,
+        11
+      ],
+      "rate_pct": 88.89,
+      "sd_pp": 4.81,
+      "rooms_3of3": 10,
+      "rooms_0of3": 1
+    },
+    "random": {
+      "won": 10,
+      "wins_by_order": [
+        5,
+        2,
+        3
+      ],
+      "rate_pct": 27.78,
+      "sd_pp": 12.73,
+      "rooms_3of3": 1,
+      "rooms_0of3": 7
+    }
+  },
+  "rooms": {
+    "0284d300": {
+      "tier": "memory",
+      "large": 3,
+      "small": 0,
+      "mixed": 1,
+      "independent": 1,
+      "first": 3,
+      "random": 0
+    },
+    "031b58b6": {
+      "tier": "basic",
+      "large": 3,
+      "small": 3,
+      "mixed": 3,
+      "independent": 3,
+      "first": 3,
+      "random": 2
+    },
+    "121d3bf9": {
+      "tier": "basic",
+      "large": 3,
+      "small": 3,
+      "mixed": 3,
+      "independent": 3,
+      "first": 3,
+      "random": 0
+    },
+    "420a410f": {
+      "tier": "complex",
+      "large": 1,
+      "small": 0,
+      "mixed": 2,
+      "independent": 0,
+      "first": 0,
+      "random": 1
+    },
+    "6c05dc66": {
+      "tier": "complex",
+      "large": 3,
+      "small": 3,
+      "mixed": 3,
+      "independent": 3,
+      "first": 3,
+      "random": 2
+    },
+    "954a7e3c": {
+      "tier": "memory",
+      "large": 2,
+      "small": 0,
+      "mixed": 0,
+      "independent": 0,
+      "first": 2,
+      "random": 0
+    },
+    "a267e7bf": {
+      "tier": "complex",
+      "large": 0,
+      "small": 0,
+      "mixed": 0,
+      "independent": 0,
+      "first": 3,
+      "random": 0
+    },
+    "bce77c44": {
+      "tier": "complex",
+      "large": 1,
+      "small": 2,
+      "mixed": 0,
+      "independent": 0,
+      "first": 3,
+      "random": 0
+    },
+    "bdececa9": {
+      "tier": "memory",
+      "large": 3,
+      "small": 3,
+      "mixed": 2,
+      "independent": 3,
+      "first": 3,
+      "random": 0
+    },
+    "d86442c8": {
+      "tier": "basic",
+      "large": 0,
+      "small": 1,
+      "mixed": 2,
+      "independent": 2,
+      "first": 3,
+      "random": 0
+    },
+    "e1cd57a7": {
+      "tier": "memory",
+      "large": 3,
+      "small": 3,
+      "mixed": 3,
+      "independent": 3,
+      "first": 3,
+      "random": 2
+    },
+    "f6f4950d": {
+      "tier": "basic",
+      "large": 3,
+      "small": 3,
+      "mixed": 3,
+      "independent": 3,
+      "first": 3,
+      "random": 3
+    }
+  },
+  "paired": {
+    "large": {
+      "only_mixed": [
+        [
+          "420a410f",
+          0
+        ],
+        [
+          "d86442c8",
+          0
+        ],
+        [
+          "d86442c8",
+          2
+        ]
+      ],
+      "only_rival": [
+        [
+          "0284d300",
+          0
+        ],
+        [
+          "0284d300",
+          1
+        ],
+        [
+          "954a7e3c",
+          0
+        ],
+        [
+          "954a7e3c",
+          2
+        ],
+        [
+          "bce77c44",
+          2
+        ],
+        [
+          "bdececa9",
+          1
+        ]
+      ],
+      "both_win": 19,
+      "both_lose": 8,
+      "rooms_w_t_l": [
+        2,
+        6,
+        4
+      ],
+      "leave_one_room_out_margin_range": [
+        -5,
+        -1
+      ]
+    },
+    "small": {
+      "only_mixed": [
+        [
+          "0284d300",
+          2
+        ],
+        [
+          "420a410f",
+          0
+        ],
+        [
+          "420a410f",
+          2
+        ],
+        [
+          "d86442c8",
+          0
+        ]
+      ],
+      "only_rival": [
+        [
+          "bce77c44",
+          0
+        ],
+        [
+          "bce77c44",
+          2
+        ],
+        [
+          "bdececa9",
+          1
+        ]
+      ],
+      "both_win": 18,
+      "both_lose": 11,
+      "rooms_w_t_l": [
+        3,
+        7,
+        2
+      ],
+      "leave_one_room_out_margin_range": [
+        -1,
+        3
+      ]
+    },
+    "independent": {
+      "only_mixed": [
+        [
+          "0284d300",
+          2
+        ],
+        [
+          "420a410f",
+          0
+        ],
+        [
+          "420a410f",
+          2
+        ],
+        [
+          "d86442c8",
+          0
+        ]
+      ],
+      "only_rival": [
+        [
+          "0284d300",
+          1
+        ],
+        [
+          "bdececa9",
+          1
+        ],
+        [
+          "d86442c8",
+          1
+        ]
+      ],
+      "both_win": 18,
+      "both_lose": 11,
+      "rooms_w_t_l": [
+        1,
+        10,
+        1
+      ],
+      "leave_one_room_out_margin_range": [
+        -1,
+        2
+      ]
+    },
+    "first": {
+      "only_mixed": [
+        [
+          "420a410f",
+          0
+        ],
+        [
+          "420a410f",
+          2
+        ]
+      ],
+      "only_rival": [
+        [
+          "0284d300",
+          0
+        ],
+        [
+          "0284d300",
+          1
+        ],
+        [
+          "954a7e3c",
+          0
+        ],
+        [
+          "954a7e3c",
+          2
+        ],
+        [
+          "a267e7bf",
+          0
+        ],
+        [
+          "a267e7bf",
+          1
+        ],
+        [
+          "a267e7bf",
+          2
+        ],
+        [
+          "bce77c44",
+          0
+        ],
+        [
+          "bce77c44",
+          1
+        ],
+        [
+          "bce77c44",
+          2
+        ],
+        [
+          "bdececa9",
+          1
+        ],
+        [
+          "d86442c8",
+          1
+        ]
+      ],
+      "both_win": 20,
+      "both_lose": 2,
+      "rooms_w_t_l": [
+        1,
+        5,
+        6
+      ],
+      "leave_one_room_out_margin_range": [
+        -12,
+        -7
+      ]
+    },
+    "random": {
+      "only_mixed": [
+        [
+          "0284d300",
+          2
+        ],
+        [
+          "031b58b6",
+          1
+        ],
+        [
+          "121d3bf9",
+          0
+        ],
+        [
+          "121d3bf9",
+          1
+        ],
+        [
+          "121d3bf9",
+          2
+        ],
+        [
+          "420a410f",
+          2
+        ],
+        [
+          "6c05dc66",
+          1
+        ],
+        [
+          "bdececa9",
+          0
+        ],
+        [
+          "bdececa9",
+          2
+        ],
+        [
+          "d86442c8",
+          0
+        ],
+        [
+          "d86442c8",
+          2
+        ],
+        [
+          "e1cd57a7",
+          2
+        ]
+      ],
+      "only_rival": [],
+      "both_win": 10,
+      "both_lose": 14,
+      "rooms_w_t_l": [
+        8,
+        4,
+        0
+      ],
+      "leave_one_room_out_margin_range": [
+        9,
+        12
+      ]
+    }
+  },
+  "segments": {
+    "all": {
+      "large": {
+        "won": 25,
+        "goal_visible": 31,
+        "goal_obtained": 26,
+        "ports": 294,
+        "correct": 119,
+        "opportunities": 134,
+        "not_attempted": 29,
+        "upstream_unavailable": 131,
+        "not_retrieved": 0,
+        "wrong_choice": 15,
+        "withdrawn": 0,
+        "long_opportunities": 64,
+        "long_correct": 54,
+        "invalid_final": 34,
+        "reviews": 129,
+        "changed": 28,
+        "complete_win": 22,
+        "covered": 257,
+        "used": 239,
+        "cross_disagreements": 29
+      },
+      "small": {
+        "won": 21,
+        "goal_visible": 31,
+        "goal_obtained": 21,
+        "ports": 294,
+        "correct": 107,
+        "opportunities": 122,
+        "not_attempted": 32,
+        "upstream_unavailable": 140,
+        "not_retrieved": 0,
+        "wrong_choice": 15,
+        "withdrawn": 0,
+        "long_opportunities": 55,
+        "long_correct": 44,
+        "invalid_final": 33,
+        "reviews": 137,
+        "changed": 53,
+        "complete_win": 18,
+        "covered": 244,
+        "used": 220,
+        "cross_disagreements": 51
+      },
+      "mixed": {
+        "won": 22,
+        "goal_visible": 34,
+        "goal_obtained": 22,
+        "ports": 294,
+        "correct": 106,
+        "opportunities": 122,
+        "not_attempted": 36,
+        "upstream_unavailable": 136,
+        "not_retrieved": 0,
+        "wrong_choice": 16,
+        "withdrawn": 0,
+        "long_opportunities": 45,
+        "long_correct": 35,
+        "invalid_final": 31,
+        "reviews": 133,
+        "changed": 34,
+        "complete_win": 19,
+        "covered": 243,
+        "used": 219,
+        "cross_disagreements": 46
+      },
+      "independent": {
+        "won": 21,
+        "goal_visible": 32,
+        "goal_obtained": 22,
+        "ports": 294,
+        "correct": 111,
+        "opportunities": 125,
+        "not_attempted": 34,
+        "upstream_unavailable": 135,
+        "not_retrieved": 0,
+        "wrong_choice": 14,
+        "withdrawn": 0,
+        "long_opportunities": 49,
+        "long_correct": 41,
+        "invalid_final": 33,
+        "reviews": 0,
+        "changed": 0,
+        "complete_win": 18,
+        "covered": 237,
+        "used": 213,
+        "cross_disagreements": 0
+      }
+    },
+    "memory": {
+      "large": {
+        "won": 11,
+        "goal_visible": 12,
+        "goal_obtained": 11,
+        "ports": 90,
+        "correct": 34,
+        "opportunities": 34,
+        "not_attempted": 1,
+        "upstream_unavailable": 55,
+        "not_retrieved": 0,
+        "wrong_choice": 0,
+        "withdrawn": 0,
+        "long_opportunities": 18,
+        "long_correct": 18,
+        "invalid_final": 11,
+        "reviews": 48,
+        "changed": 9,
+        "complete_win": 11,
+        "covered": 89,
+        "used": 87,
+        "cross_disagreements": 8
+      },
+      "small": {
+        "won": 6,
+        "goal_visible": 12,
+        "goal_obtained": 6,
+        "ports": 90,
+        "correct": 31,
+        "opportunities": 31,
+        "not_attempted": 3,
+        "upstream_unavailable": 56,
+        "not_retrieved": 0,
+        "wrong_choice": 0,
+        "withdrawn": 0,
+        "long_opportunities": 17,
+        "long_correct": 17,
+        "invalid_final": 15,
+        "reviews": 48,
+        "changed": 19,
+        "complete_win": 6,
+        "covered": 80,
+        "used": 76,
+        "cross_disagreements": 27
+      },
+      "mixed": {
+        "won": 6,
+        "goal_visible": 12,
+        "goal_obtained": 6,
+        "ports": 90,
+        "correct": 29,
+        "opportunities": 29,
+        "not_attempted": 4,
+        "upstream_unavailable": 57,
+        "not_retrieved": 0,
+        "wrong_choice": 0,
+        "withdrawn": 0,
+        "long_opportunities": 12,
+        "long_correct": 12,
+        "invalid_final": 9,
+        "reviews": 48,
+        "changed": 10,
+        "complete_win": 6,
+        "covered": 80,
+        "used": 74,
+        "cross_disagreements": 23
+      },
+      "independent": {
+        "won": 7,
+        "goal_visible": 12,
+        "goal_obtained": 7,
+        "ports": 90,
+        "correct": 33,
+        "opportunities": 33,
+        "not_attempted": 3,
+        "upstream_unavailable": 54,
+        "not_retrieved": 0,
+        "wrong_choice": 0,
+        "withdrawn": 0,
+        "long_opportunities": 18,
+        "long_correct": 18,
+        "invalid_final": 17,
+        "reviews": 0,
+        "changed": 0,
+        "complete_win": 7,
+        "covered": 78,
+        "used": 74,
+        "cross_disagreements": 0
+      }
+    },
+    "only_large": {
+      "large": {
+        "won": 6,
+        "goal_visible": 6,
+        "goal_obtained": 6,
+        "ports": 52,
+        "correct": 18,
+        "opportunities": 20,
+        "not_attempted": 0,
+        "upstream_unavailable": 32,
+        "not_retrieved": 0,
+        "wrong_choice": 2,
+        "withdrawn": 0,
+        "long_opportunities": 11,
+        "long_correct": 10,
+        "invalid_final": 6,
+        "reviews": 24,
+        "changed": 6,
+        "complete_win": 6,
+        "covered": 52,
+        "used": 52,
+        "cross_disagreements": 2
+      },
+      "small": {
+        "won": 2,
+        "goal_visible": 6,
+        "goal_obtained": 2,
+        "ports": 52,
+        "correct": 15,
+        "opportunities": 16,
+        "not_attempted": 2,
+        "upstream_unavailable": 34,
+        "not_retrieved": 0,
+        "wrong_choice": 1,
+        "withdrawn": 0,
+        "long_opportunities": 9,
+        "long_correct": 8,
+        "invalid_final": 13,
+        "reviews": 24,
+        "changed": 13,
+        "complete_win": 2,
+        "covered": 44,
+        "used": 42,
+        "cross_disagreements": 15
+      },
+      "mixed": {
+        "won": 0,
+        "goal_visible": 6,
+        "goal_obtained": 0,
+        "ports": 52,
+        "correct": 11,
+        "opportunities": 12,
+        "not_attempted": 5,
+        "upstream_unavailable": 35,
+        "not_retrieved": 0,
+        "wrong_choice": 1,
+        "withdrawn": 0,
+        "long_opportunities": 7,
+        "long_correct": 6,
+        "invalid_final": 9,
+        "reviews": 24,
+        "changed": 6,
+        "complete_win": 0,
+        "covered": 37,
+        "used": 31,
+        "cross_disagreements": 16
+      },
+      "independent": {
+        "won": 2,
+        "goal_visible": 6,
+        "goal_obtained": 2,
+        "ports": 52,
+        "correct": 18,
+        "opportunities": 20,
+        "not_attempted": 2,
+        "upstream_unavailable": 30,
+        "not_retrieved": 0,
+        "wrong_choice": 2,
+        "withdrawn": 0,
+        "long_opportunities": 10,
+        "long_correct": 9,
+        "invalid_final": 17,
+        "reviews": 0,
+        "changed": 0,
+        "complete_win": 2,
+        "covered": 45,
+        "used": 42,
+        "cross_disagreements": 0
+      }
+    },
+    "only_mixed": {
+      "large": {
+        "won": 0,
+        "goal_visible": 0,
+        "goal_obtained": 0,
+        "ports": 19,
+        "correct": 7,
+        "opportunities": 8,
+        "not_attempted": 1,
+        "upstream_unavailable": 10,
+        "not_retrieved": 0,
+        "wrong_choice": 1,
+        "withdrawn": 0,
+        "long_opportunities": 4,
+        "long_correct": 3,
+        "invalid_final": 4,
+        "reviews": 12,
+        "changed": 4,
+        "complete_win": 0,
+        "covered": 14,
+        "used": 10,
+        "cross_disagreements": 3
+      },
+      "small": {
+        "won": 1,
+        "goal_visible": 1,
+        "goal_obtained": 1,
+        "ports": 19,
+        "correct": 8,
+        "opportunities": 9,
+        "not_attempted": 1,
+        "upstream_unavailable": 9,
+        "not_retrieved": 0,
+        "wrong_choice": 1,
+        "withdrawn": 0,
+        "long_opportunities": 1,
+        "long_correct": 0,
+        "invalid_final": 2,
+        "reviews": 8,
+        "changed": 5,
+        "complete_win": 1,
+        "covered": 16,
+        "used": 13,
+        "cross_disagreements": 5
+      },
+      "mixed": {
+        "won": 3,
+        "goal_visible": 3,
+        "goal_obtained": 3,
+        "ports": 19,
+        "correct": 10,
+        "opportunities": 11,
+        "not_attempted": 0,
+        "upstream_unavailable": 8,
+        "not_retrieved": 0,
+        "wrong_choice": 1,
+        "withdrawn": 0,
+        "long_opportunities": 1,
+        "long_correct": 0,
+        "invalid_final": 2,
+        "reviews": 7,
+        "changed": 3,
+        "complete_win": 3,
+        "covered": 19,
+        "used": 19,
+        "cross_disagreements": 3
+      },
+      "independent": {
+        "won": 1,
+        "goal_visible": 1,
+        "goal_obtained": 1,
+        "ports": 19,
+        "correct": 9,
+        "opportunities": 10,
+        "not_attempted": 1,
+        "upstream_unavailable": 8,
+        "not_retrieved": 0,
+        "wrong_choice": 1,
+        "withdrawn": 0,
+        "long_opportunities": 0,
+        "long_correct": 0,
+        "invalid_final": 2,
+        "reviews": 0,
+        "changed": 0,
+        "complete_win": 1,
+        "covered": 16,
+        "used": 13,
+        "cross_disagreements": 0
+      }
+    }
+  }
+}

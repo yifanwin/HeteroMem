@@ -1,0 +1,7 @@
+{
+  "call_number": 2,
+  "purpose": "additional-evidence",
+  "thread_id": "/root/aris_audit",
+  "timestamp": "2026-12-19T16:23:56Z",
+  "prompt": "请仅对追加的离线统计做一次只读补充复核，按 ARIS 审查标准检查推断边界。复算或交叉核对 reports/delivery/v5/aris-v5.6/{choices.json,handoff_gaps.json} 与生成脚本 .aris/traces/analyze-results/2026-12-20_run01/{choices.py,gaps.py} 和 .aris/extra_evidence.json。核对 V5.6 混合记忆题的两个候选、上游产出和最终使用口径；V5.5 历史记录只需抽核。重点注明这些数据能否支持复核选项有限及后续最小验证建议，有无口径错误。不要改文件或跑模型，命令需 timeout 5–10 秒，禁写哈希校验，约 400 字，返回 PASS/WARN/FAIL 与证据位置。"
+}

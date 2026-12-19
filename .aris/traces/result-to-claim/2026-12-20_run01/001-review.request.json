@@ -1,0 +1,6 @@
+{
+  "purpose": "result-to-claim",
+  "reasoning_effort": "ultra",
+  "fork_turns": "none",
+  "prompt": "独立执行 ARIS result-to-claim。只读本项目已有文件，不跑模型，不改动项目，不委派，不调用外部服务。命令用合理 timeout 5–10 秒，大文件按需读取，禁止自己编写哈希或 SHA 校验。给出中文结论，约 900 字。\n要判断的主张是同一题单、同一预算下，Flash 复核 Qwen4 的组合有严格最高的原生通关率，必须高于全大、全小和无复核组，持平也不行。成本是次指标。另请区分 V5.6 混合相对上一版有提升、Flash 复核对 Qwen4 有净因果收益、记忆题失分由检索不准导致、以及模型优于固定首项，这几项各自能否成立。\n输入路径包括 .aris/claims.json、.aris/evidence_precheck.json，reports/delivery/v5/aris-v5.6/measurements.json（由 .aris/traces/analyze-results/2026-12-20_run01/measure.py 生成），reports/delivery/v5/V5.6配对实验.md、V5.5配对实验.md，outputs/qwen4-deepseek/v5.6/{episodes.csv,team.csv,plan.json,summary.json,tiers.json,controls.jsonl,logs/queue.log}，必要时复查 heteromem/evaluation.py、scripts/v5.py、scripts/batch.py 和实际轨迹。\nV4B 的 12 关各 3 次排列，每组 36 局，V5.6 原生获胜数为全大 25、全小 21、混合 22、无复核 21，固定首项 32、随机 10。混合与全大独赢 3 独输 6，对全小和无复核各独赢 4 独输 3。混合和全大远端成本分别为 0.0343845 和 1.3628665 元。记忆题混合 6/12、全大 11/12。V5.5 混合与无队长 17 胜、全大 16 胜、全小 15 胜。题单曾参与开发，V5.6 在首次复核前共享本地队员回复，复核后独立推理。须检查同题不同排列、干预时机、多因素改动和实际模型身份等影响。确定性预检只证明数据存在。\n请返回 claim_supported (yes/partial/no，针对严格主指标)、what_results_support、what_results_dont_support、missing_evidence、suggested_claim_revision、next_experiments_needed 和 confidence，注明来源和不确定性。优先找一个小而能区分机制的后续设计，仅提议，不执行。"
+}
