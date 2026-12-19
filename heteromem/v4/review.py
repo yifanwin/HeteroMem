@@ -16,10 +16,42 @@ class Question:
     key: tuple
 
 
+def team_question(ep, proposal, refs):
+    """Only actual stalled dependencies qualify. Do not treat a bare request as a conflict."""
+    requests = ep.requests
+    if not requests:
+        return
+    blocked = set(ep.waiting)
+    if proposal.action in ("wait", "request_evidence"):
+        blocked.add(ep.calls[-1]["role"])
+    for msg in ep.channel.messages:
+        if msg.kind == "blocked" and msg.state == "pending":
+            blocked.add(msg.sender)
+    edges = {k: "".join(r for r in senders if r in blocked)
+             for k, senders in requests.items() if k[0] in blocked}
+    reason = "cycle" if cycle(edges) else ""
+    nodes = {node for _,node,_ in requests}
+    failed = {(e["node"], tuple(sorted(e["args"].items()))) for e in ep.book.events
+              if e["node"] in nodes and e["error"] and e["args"]}
+    for (_, node, _), senders in requests.items():
+        if len(senders) > 1 and sum(n == node for n,_ in failed) >= 2:
+            reason = reason or "bottleneck"
+    if reason:
+        sources = nodes.union(*(named_sources(ep.book, n) for n in nodes))
+        evidence = frozenset((f.node, f.port, f.value) for r in refs
+                             if (f := ep.book.facts[r]).node in sources)
+        return Question(reason, "", refs, (reason, tuple(sorted(requests.items())), evidence, frozenset(failed)))
+
+
 def question(ep, proposal, d):
     if not proposal:
         return
     book, node, refs = ep.book, proposal.node_id, d["retrieved"]
+    routed = ep.cfg.get("variant") in ("routed", "team")
+    if routed:
+        team = team_question(ep, proposal, refs)
+        if team or proposal.action in ("wait", "request_evidence"):
+            return team
     periodic = ep.group == "periodic"
     if periodic and len(ep.decisions) % ep.cfg["period"]:
         if proposal.action == "request_expert":
@@ -62,7 +94,23 @@ def question(ep, proposal, d):
     conflict = any(len({book.facts[h.ref].value for h in book.notes.values()
                         if h.node == node and h.port == k and h.state == "conflicted"
                         and h.ref in supported[k]}) >= 2 for k in competing)
-    if periodic:
+    if routed:
+        attempted = any(e["node"] == node and e["args"] for e in book.events)
+        hints = [m for m in ep.channel.messages if m.kind == "suggest" and m.state == "pending"
+                 and m.node == node and m.port and m.ref in options.get(m.port, [])]
+        aliases = any(a.ref == b.ref and a.port != b.port for a in hints for b in hints)
+        disagreement = any(len({book.facts[m.ref].value for m in hints if m.port == k}) >= 2
+                           for k in competing)
+        if not attempted:
+            return
+        if conflict or aliases or disagreement:
+            reason = "conflict"
+        elif len(failures) >= 2 and any(len({book.facts[r].value for r in supported[k]
+                                            if book.facts[r].role != "*"}) >= 2 for k in competing):
+            reason = "two_failures"
+        else:
+            return
+    elif periodic:
         reason = "periodic"
     elif not competing or (named and not any(book.facts[r].node in named for r in relevant)
                            and proposal.action != "submit_answer"):
@@ -90,11 +138,13 @@ def question(ep, proposal, d):
                 or (node == ep.room.goal and f.node == node)):
             evidence.add((f.node, f.port, f.value))
     key = (node, tuple(sorted(fields)), frozenset(evidence))
+    if routed:
+        key += (frozenset(failures), frozenset((m.port, m.ref) for m in hints))
     return Question(reason, node, [r for r in refs if r in relevant], key)
 
 
 def recommendation(raw, ep, role, q):
-    if q.reason == "cycle":
+    if q.reason in ("cycle", "bottleneck"):
         targets = {r:[n for n in nodes if n in ep.book.interfaces] for r,nodes in ep.room.visible.items()}
         return parse_plan(raw, targets), ""
     data = json.loads(raw)

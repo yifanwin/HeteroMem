@@ -50,7 +50,11 @@ class ProbeEpisode(Episode):
             action_grade(dict(node_id=node, action=op, arguments=args), facts, self.reference, self.room.goal)
             for node, op, fields in modes for args in view.candidates.get(node, []) if args.keys() == fields)
         for arm, result in self.responses.items():
-            assert result["prompt"] == self.site["demand" if arm == "demand" else "base"]
+            if arm == "purpose":
+                assert result["prompt"][0] == self.site["base"][0]
+                assert result["prompt"][1]["content"].endswith(self.site["base"][1]["content"])
+            else:
+                assert result["prompt"] == self.site["demand" if arm == "demand" else "base"]
             try:
                 action = parse(result["raw"])
                 validate(action, role, self.room, self.book, view.refs)

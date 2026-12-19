@@ -20,7 +20,7 @@ class ReplayPolicy:
         assert call["model"] == self.model and call["prompt"] == prompt
         assert call["input"] <= self.context and call["output"] <= limit
         return {k:v for k,v in call.items()
-                if k not in ("action", "error", "retrieved", "role", "review", "candidates", "guidance", "bonus", "basis", "tasks")}
+                if k not in ("action", "error", "retrieved", "role", "review", "candidates", "guidance", "bonus", "basis", "tasks", "inbox")}
 
 
 def verify(trace, zones):

@@ -15,6 +15,7 @@ from .model import ChatPolicy, Policy, VllmPolicy
 from .scheduler import Router, rotate
 from .setup_bench import ROOT, REV
 from .v3.episode import Episode as AutonomousEpisode
+from .v4.communication import VARIANTS
 from .v4.episode import Episode as TaskEpisode
 from .v4.metrics import local_prices
 
@@ -148,8 +149,8 @@ def main():
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3", "v4"), default="main")
     parser.add_argument("--suite", choices=("v4b",), help="Use the revised 12 rooms with --profile v4")
-    parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32", "v33", "demand"),
-                        help="V3 variants or V4B demand-prioritized action menu")
+    parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32", "v33", "demand", *VARIANTS),
+                        help="V3 variants or V4B communication or demand menu")
     parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX","COUNT"),
                         help="Run a zero-based slice of the fixed job list")
     parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
@@ -159,9 +160,9 @@ def main():
     parser.add_argument("--gpu-memory-utilization", type=float)
     args = parser.parse_args()
     autonomous = args.profile in ("v3", "v4")
-    if args.variant == "demand":
+    if args.variant in ("demand", *VARIANTS):
         if args.suite != "v4b":
-            parser.error("--variant demand requires --profile v4 --suite v4b")
+            parser.error("this variant requires --profile v4 --suite v4b")
     elif args.variant and args.profile != "v3":
         parser.error("--variant requires --profile v3")
     if args.shard and not 0 <= args.shard[0] < args.shard[1]:
@@ -174,6 +175,8 @@ def main():
         cfg["profile"] = args.profile
         if args.variant:
             cfg["variant"] = args.variant
+        if args.variant in VARIANTS:
+            cfg["communication_version"] = 3
         if args.variant in ("v32", "v33"):
             cfg["answer_hint"] = True
     elif args.profile != "main":
@@ -189,8 +192,8 @@ def main():
     if cfg.get("large_base_url"):
         base /= "qwen4-deepseek"
     name = Path("v3.1") / args.variant if args.variant else Path(args.suite or args.profile)
-    if args.variant == "demand":
-        name = Path("v4b-demand")
+    if args.variant in ("demand", *VARIANTS):
+        name = Path("v4b-" + args.variant)
     elif args.variant in ("v32", "v33"):
         name = Path("v3." + args.variant[-1])
     folder = args.out or (base / "transfer" if transfer else base) / name

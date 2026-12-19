@@ -4,6 +4,7 @@ from dataclasses import asdict
 from ..environment import ROLES
 from ..v3.episode import Episode as AutonomousEpisode
 from ..v3.protocol import parse
+from .communication import Channel, VARIANTS
 from .context import actor_view, encode, review_view
 from .review import question, recommendation
 from .tasks import validate
@@ -17,6 +18,8 @@ class Episode(AutonomousEpisode):
         self.rotation = "C"
         self.bonus = False
         self.request_log = []
+        variant = cfg.get("variant")
+        self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
 
     def events_in_view(self):
         return self.book.events[-self.cfg["recent"]:] if self.group == "recent" else self.book.events
@@ -40,6 +43,8 @@ class Episode(AutonomousEpisode):
         result = self.actor.generate(view.messages, self.cfg["max_output"])
         result.update(role=role, review=False, retrieved=view.refs, candidates=view.candidates,
                       tasks=[dict(asdict(t), inputs=list(t.inputs), outputs=list(t.outputs)) for t in view.tasks], bonus=self.bonus)
+        if self.channel:
+            result["inbox"] = view.inbox
         self.calls.append(result)
         try:
             action = parse(result["raw"])
@@ -66,7 +71,7 @@ class Episode(AutonomousEpisode):
             d["suppressed"] = "unchanged"
             return proposal
         self.reviewed.append(q.key)
-        team = q.reason == "cycle"
+        team = q.reason in ("cycle", "bottleneck")
         messages = review_view(self, q.node, q.refs, team)
         result = self.expert.generate(messages, self.cfg["max_output"])
         result.update(role="expert", review=True, retrieved=q.refs)
@@ -88,6 +93,10 @@ class Episode(AutonomousEpisode):
         return final
 
     def apply(self, role, action, d):
+        if self.channel:
+            d["inbox"] = self.calls[-1]["inbox"]
+            if action:
+                self.channel.send(self, role, action, d)
         pending = dict(self.requests)
         super().apply(role, action, d)
         if action and action.action == "request_expert":
@@ -111,6 +120,8 @@ class Episode(AutonomousEpisode):
                             self.priority = r
             if event["node"] == self.room.goal and event["published"] and not event["error"]:
                 self.priority = role
+        if self.channel:
+            self.channel.update(self, d)
         if self.priority:
             self.waiting.discard(self.priority)
         if self.bonus:
@@ -119,4 +130,6 @@ class Episode(AutonomousEpisode):
     def trace(self, case, group, seed):
         trace = super().trace(case, group, seed)
         trace["requests"] = self.request_log
+        if self.channel:
+            trace.update(self.channel.trace())
         return trace

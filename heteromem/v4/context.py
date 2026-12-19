@@ -7,6 +7,7 @@ from ..agents import named_sources
 from ..v3.context import answer_candidate, candidate_hints, compact, format_event, interface_line
 from ..v3.dependencies import goal_support, missing_outputs
 from ..v3.protocol import port_options
+from .communication import GUIDE, SHARE, instructions
 from .tasks import Task, tasks_for
 
 
@@ -27,6 +28,7 @@ class View:
     refs: list[str]
     tasks: list[Task]
     candidates: dict
+    inbox: list[str] | None = None
 
 
 def encode(data):
@@ -160,6 +162,11 @@ def actor_view(ep, role, advice):
         pinned = ep.calls[-1]["action"].get("arguments", {}).values()
         ranked.sort(key=lambda r: r not in pinned and book.facts[r].role != "*")
     system = ACTOR.replace("{role}", role)
+    contextual = ep.channel and ep.channel.version >= 2
+    if contextual:
+        system += "\nUse peer messages only as unverified hypotheses. Include communication inside the action object."
+    elif ep.channel:
+        system += "\n" + GUIDE + (SHARE if ep.channel.share else "")
     remaining = (cfg["max_steps"]-len(book.events), cfg["max_calls"]-len(ep.calls),
                  cfg["max_reviews"]-len(ep.reviewed))
     header = [f"Goal: {room.goal}. Remaining actions/calls/reviews: {remaining}"]
@@ -176,14 +183,18 @@ def actor_view(ep, role, advice):
     header.append('If blocked: {"action":"wait"}')
     owners = {e["node"]:e["role"] for e in book.events if e["op"] == "investigate"}
     public = {v:f"P{i}" for i,v in enumerate(room.public)}
-    limit = min(7200, cfg["context"] * 2) - len(system)
+    if ep.channel:
+        header += ep.channel.header(ep, role)
+    footer = instructions(ep, role, nodes) if contextual else []
+    limit = min(7200, cfg["context"] * 2) - len(system) - len("\n".join(footer))
     count = min(len(ranked), 32)
     floor = min(count, len(public) + 4)
     while True:
         refs = ranked[:count]
         rng.shuffle(refs)
         tasks, needs, candidates, local, menu = task_menu(ep, role, nodes, refs, public)
-        lines = header + local
+        incoming, inbox = ep.channel.inbox(ep, role, refs) if ep.channel else ([], None)
+        lines = header + incoming + local
         space = limit - len("\n".join(lines + menu))
         if space >= 800 or count <= floor:
             break
@@ -211,7 +222,7 @@ def actor_view(ep, role, advice):
         if len(line) < space:
             lines.append(line)
             space -= len(line)+1
-    return View(chat(system, lines + menu), refs, tasks, candidates)
+    return View(chat(system, lines + menu + footer), refs, tasks, candidates, inbox)
 
 
 def review_view(ep, node, refs, team=False):
@@ -232,6 +243,16 @@ def review_view(ep, node, refs, team=False):
             lines.append(k + " allowed: " + (",".join(ids) or "missing"))
         for n in sorted({book.facts[r].node for r in refs} - {"public", node}):
             lines.append(compact(interface_line(n, book.interfaces[n]), 140))
+    if ep.cfg.get("variant") == "team":
+        lines.append("Check how inputs were obtained. State what new observation could resolve the problem.")
+        for req in ep.request_log:
+            if not req["fulfilled"] and "consumer" in req and (team or node in (req["node"], req["consumer"])):
+                lines.append(f"Requested link (unverified): {req['node']}.{req['field']} -> {req['consumer']}")
+        for e in reversed(book.events):
+            if e["refs"] and set(e["refs"].values()) <= set(refs) and set(e["published"]) & set(refs):
+                lines.append(f"{e['id']} {e['node']} from {encode(e['refs'])}")
+                if sum(len(line) for line in lines) > 3200:
+                    break
     lines.extend(fact_line(book, r, actor=False) for r in refs)
     space = min(7000, ep.cfg["context"]*2) - len("\n".join(lines))
     for e in reversed(ep.events_in_view()):

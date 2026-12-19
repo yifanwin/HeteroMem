@@ -93,6 +93,22 @@ class TestV4(unittest.TestCase):
         self.assertEqual((row["reviews"],row["accepted_advice"],row["switched"]),(1,0,1))
         self.assertEqual(summarize([row])["adoption_rate"],0)
 
+    def test_communication_only_from_final_action(self):
+        attempted = dict(type="suggest",node=B,ref="P1",reason="discarded")
+        actions = [dict(action="investigate",node_id=A),dict(action="investigate",node_id=B),
+                   dict(action="request_expert",node_id=A,msg=attempted),
+                   dict(action="investigate",node_id="item_8_fcf6",msg=dict(type="suggest",node=B,
+                        port="unknown",ref="P1",reason="invalid"))]
+        ep = episode(variant="shared",communication_version=2,max_calls=5)
+        ep.actor = Script("small",actions)
+        ep.expert = Script("large",[dict(action="missing",basis="need more evidence")])
+        t = json.loads(json.dumps(ep.trace(DEV,"mixed",0)))
+        self.assertEqual(t["messages"],[])
+        self.assertEqual(t["events"][-1]["node"],"item_8_fcf6")
+        self.assertIn("message_error",t["decisions"][-1])
+        self.assertNotIn("discarded",str(t["calls"][3]["prompt"]))
+        verify(t,ZONES)
+
     def test_review_limits_and_reasons(self):
         ep = episode(max_calls=4)
         req = Action("request_expert",A)

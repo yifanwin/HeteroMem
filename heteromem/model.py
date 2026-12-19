@@ -50,7 +50,7 @@ class Policy:
 
 
 class VllmPolicy:
-    def __init__(self, name, context, max_output=1, gpu_memory_utilization=None):
+    def __init__(self, name, context, max_output=1, gpu_memory_utilization=None, max_num_seqs=1):
         from vllm import LLM
 
         self.name = name
@@ -58,7 +58,7 @@ class VllmPolicy:
         settings = {} if gpu_memory_utilization is None else dict(gpu_memory_utilization=gpu_memory_utilization)
         self.engine = LLM(
             model=str(ROOT / ".models" / name), trust_remote_code=True,
-            language_model_only=True, max_model_len=context + max_output, max_num_seqs=1,
+            language_model_only=True, max_model_len=context + max_output, max_num_seqs=max_num_seqs,
             enforce_eager=True, generation_config="vllm", **settings,
         )
         tok = self.engine.get_tokenizer()
@@ -78,16 +78,29 @@ class VllmPolicy:
         return result, perf_counter() - start
 
     def generate(self, prompt, limit):
+        return self.generate_batch([prompt], limit)[0]
+
+    def generate_batch(self, prompts, limit):
         from vllm import SamplingParams
         from vllm.sampling_params import StructuredOutputsParams
 
         params = SamplingParams(temperature=0, max_tokens=limit,
                                 structured_outputs=StructuredOutputsParams(json_object=True))
-        result, duration = self._chat(prompt, params)
-        output = result.outputs[0]
-        return dict(model=self.name, backend="vllm", prompt=prompt, raw=output.text,
-                    input=len(result.prompt_token_ids), output=len(output.token_ids),
-                    finish=output.finish_reason, seconds=duration)
+        start = perf_counter()
+        results = self.engine.chat(
+            [messages(p) for p in prompts], sampling_params=params,
+            chat_template_kwargs={"reasoning_effort": "off"}, use_tqdm=False,
+        )
+        duration = (perf_counter() - start) / len(prompts)
+        rows = []
+        for prompt, result in zip(prompts, results, strict=True):
+            if len(result.prompt_token_ids) > self.context:
+                raise ValueError(f"Prompt exceeds budget: {len(result.prompt_token_ids)}")
+            output = result.outputs[0]
+            rows.append(dict(model=self.name, backend="vllm", prompt=prompt, raw=output.text,
+                             input=len(result.prompt_token_ids), output=len(output.token_ids),
+                             finish=output.finish_reason, seconds=duration))
+        return rows
 
     def choose(self, prompt, n):
         from vllm import SamplingParams

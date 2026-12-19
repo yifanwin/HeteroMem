@@ -67,7 +67,7 @@ nav button{display:block;text-align:left;font-size:14px;border:0;width:100%;marg
 .on{background:#00796f;color:white}.bad{color:#ad411c}.bad.on{color:#ffe1c0}
 pre{font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f7f8;padding:13px;border-radius:8px}
 #legend,small{color:#536e7c}summary{cursor:pointer;font-weight:600;margin:13px 0}code{font-weight:bold}
-#votes{color:#00685f;background:#e6f6f2;padding:12px;margin:12px 0}
+#votes{white-space:pre-wrap;overflow-wrap:anywhere;color:#00685f;background:#e6f6f2;padding:12px;margin:12px 0}
 @media(max-width:780px){.grid{display:flex;flex-direction:column}nav{max-height:180px}main{padding:10px}}
 </style><header><strong>HeteroMem</strong> 协作密室 · 离线轨迹回放</header>
 <main><div class="row"><select id="list"></select><label>打开本地 trace.json<input hidden type="file" id="file" accept=".json"></label><span class="grow" id="meta"></span></div>
@@ -97,11 +97,12 @@ function timeline(row){
 function add(c){el('list').add(new Option(c.name,cases.indexOf(c)))}
 function load(k){
  const c=cases[k];t=timeline(c.row);el('list').value=k;el('range').max=t.events.length;
- put('meta',[t.case,t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
+ put('meta',[t.case,(t.config||{}).variant||t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
  el('events').replaceChildren();
  t.events.forEach((e,j)=>{
  const b=document.createElement('button'); b.onclick=()=>draw(j);
- b.textContent=e.id+'   '+e.role+'  '+(e.node||action[e.op])+(e.result.is_win?' ✓':t.decisions.some(d=>d.review&&(d.turn===j||(d.after===j&&d.choice<(d.options||[]).length)))?' ★':'');
+ const m=(t.messages||[]).filter(x=>x.turn===j+1).map(x=>x.id);
+ b.textContent=e.id+(m.length?' · '+m.join(','):'')+'   '+e.role+'  '+(e.node||action[e.op])+(e.result.is_win?' ✓':t.decisions.some(d=>d.review&&(d.turn===j||(d.after===j&&d.choice<(d.options||[]).length)))?' ★':'');
  el('events').append(b)});
  draw(c.start-1)
 }
@@ -129,6 +130,13 @@ function draw(j){
    const tag=d.team_review?'团队重规划 '+d.trigger:d.restart?'停滞恢复':d.recovery?'重新选择任务':d.cycle?'循环请求':'';
    put('votes',(tag?tag+' · ':'')+c.role+' 区 '+c.model+' 初选 '+c.raw+(r?' → '+r.model+' 复核 '+r.raw+' → '+d.role+' 区决定 '+t.calls[d.final_call-1].raw:''));
  }else put('votes',!d?'按公开协议执行，无额外模型调用':('初选 '+c.token+'  ·  '+c.model+(r?'   →   复核 '+r.token+'  ·  '+r.model+'   /   '+d.trigger:'   ·   未复核')+(d&&d.suppressed?'   /   '+d.suppressed:'')));
+ if(d&&t.messages){
+   const comm=t.messages.filter(m=>m.turn===i+1||(d.inbox||[]).includes(m.id));
+   for(const m of comm)el('votes').textContent+='\\n'+(m.turn===i+1?'发送 ':'收到 · 未验证 ')+m.id+' '+m.sender+' → '+m.to+' '+m.kind+' '+m.node+(m.port?'.'+m.port:'')+' '+m.ref+' '+m.reason;
+   if(d.retracted)el('votes').textContent+='\\n已撤回 '+d.retracted;
+   if(d.message_error)el('votes').textContent+='\\n附言未送达 '+d.message_error;
+   for(const x of t.feedback.filter(x=>x.event===e.id))el('votes').textContent+='\\n'+x.id+' '+x.status;
+ }
  const reopened=(t.reopened||[]).filter(x=>x.event===e.id);
  if(reopened.length)el('votes').textContent+='  ·  重新排入议程 '+reopened.map(x=>x.target).join(', ');
  if(d&&d.options)el('votes').textContent+='  ·  '+d.options.length+' 组输入可选';
@@ -141,7 +149,10 @@ function draw(j){
 cases.forEach(add);el('list').onchange=e=>load(+e.target.value);el('range').oninput=e=>draw(+e.target.value-1);
 el('prev').onclick=()=>draw(i-1);el('next').onclick=()=>draw(i+1);document.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')draw(i-1);if(e.key==='ArrowRight')draw(i+1)};
 el('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const row=JSON.parse(await f.text());cases.push({name:row.group+' '+row.case+' / '+row.seed,row,start:1});add(cases[cases.length-1]);load(cases.length-1)};
-load(0);
+const query=new URLSearchParams(location.search);
+const pos=cases.findIndex(c=>c.row.case===query.get('case')&&String(c.row.seed)===query.get('seed'));
+load(Math.max(0,pos));
+if(pos>=0&&query.has('turn'))draw(Number(query.get('turn'))-1);
 </script></html>"""
 destination.write_text(
     page.replace("DATA_HERE", json.dumps(records, ensure_ascii=False).replace("<", r"\u003c")))

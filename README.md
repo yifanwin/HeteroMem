@@ -2,6 +2,40 @@
 
 在 AgentEscapeBench 上运行三个分区角色，比较全小、全大和按需复核。先打开 [六页报告](reports/delivery/v2/HeteroMem.pdf)、[汇报 PPT](reports/delivery/v2/HeteroMem.pptx)、[幻灯片预览](reports/delivery/v2/Slides.pdf) 或 [离线回放](reports/delivery/v2/Replay.html)。[交付记录](reports/delivery/v2/交付记录.md) 列出实际设置、结果与限制。
 
+## V4B 区域沟通与专家调度
+
+[方案](reports/plan/区域沟通与专家调度.md) · [实验记录](reports/delivery/v4/区域沟通实验.md) · [整局清单](outputs/qwen4-deepseek/v4b-talk/main/plan.json) · [专项分数](outputs/qwen4-deepseek/v4b-talk/probes/scores.json)
+
+在已安装环境和 V4B 题单上使用下方命令。整局五组依次为 base（原版 mixed）、dialogue（用途与受阻反馈）、shared（增加未验证建议与撤销）、routed（更换专家触发）、team（增加复核上下文）。所有组使用相同预算。单独串行运行时使用原 runner 的 `--profile v4 --suite v4b --groups mixed`，除 base 外再传对应的 `--variant`，另设 `--out`。单局 runner 的通信版默认使用修正后的版本 3，可接收与归属一致的 `区域/设备`。冻结批量清单保持版本 2，只接收裸设备名。
+
+批量运行使用本机冻结清单。新工作区缺少整局清单时先运行 `python -m scripts.v4.talk --freeze`。加载本地权重和 Flash 密钥，先检查 GPU 及可用内存。根据资源选择 GPU 和分片数，分片索引从 0 开始。每个分片包含所分关卡与排列的全部五组。中途停止后重跑同一命令会跳过已完成局。
+
+```bash
+source .venv/bin/activate
+export NO_PROXY=newapi.x-era.com no_proxy=newapi.x-era.com
+export HF_HUB_OFFLINE=1 HF_HOME="$PWD/.deps/hf" VLLM_NO_USAGE_STATS=1
+export XDG_CACHE_HOME="$PWD/.deps/cache" FLASHINFER_WORKSPACE_BASE="$PWD/.deps"
+export TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton" VLLM_CACHE_ROOT="$XDG_CACHE_HOME/vllm"
+export TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2
+python -m scripts.v4.talk --dry-run
+nvidia-smi
+free -h
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m scripts.v4.talk --pilot
+CUDA_VISIBLE_DEVICES="$GPU" python -m scripts.v4.talk --shard "${INDEX:?set INDEX}" "${COUNT:?set COUNT}"
+```
+
+固定现场专项复用 V4B 原始整局、请求优先的 menu.json 与旧专项的冻结现场和 routing.csv。已有产物只运行 score。首次准备时依次执行 `python -m scripts.v4.talk_probe freeze`、`CUDA_VISIBLE_DEVICES="$GPU" python -m scripts.v4.talk_probe run`。
+
+```bash
+python -m scripts.v4.talk_probe score
+python -m scripts.v4.talk_score
+for arm in base dialogue shared routed team; do
+  python scripts/replay.py --v4 "outputs/qwen4-deepseek/v4b-talk/main/$arm"
+done
+```
+
+冻结整局完成后，使用 `python -m scripts.v4.peer_probe freeze` 固定带区域前缀的建议现场，重新核对 GPU 和内存后执行 `CUDA_VISIBLE_DEVICES="$GPU" python -m scripts.v4.peer_probe run`。已有记录只执行 `python -m scripts.v4.peer_probe score`。这部分只测单步决策。
+
 ## V4B 整局与专项评测
 
 [144 局整局结果](reports/delivery/v4/整局实验.md) · [整局回放](outputs/qwen4-deepseek/v4b/Replay.html) · [方案 B 评测记录](reports/delivery/v4/方案B评测.md) · [完整专项基线](reports/delivery/v4/完整专项基线.md) · [新版分区](cases/v4b.json) · [两关专项试跑](outputs/qwen4-deepseek/v4b/probes/pilot/summary.json)
