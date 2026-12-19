@@ -93,7 +93,7 @@ class Task:
             if ref not in (self.delivery or self.event or "-", self.event or "-", *self.withdrawn):
                 raise ValueError("Revise the recorded event or delivery.")
             return
-        if self.status not in ("delivered", "test") or not self.delivery:
+        if not self.reviewable:
             raise ValueError("Only unverified deliveries can be reviewed.")
         eid = ref.split(".")[0]
         if eid != self.event and eid not in self.attempts:
@@ -103,6 +103,10 @@ class Task:
                 or book.withdrawn(f"{eid}.{self.output}")
                 or any(book.blocked(self.node, k, r) for k,r in event["refs"].items())):
             raise ValueError("Invalid delivery.")
+
+    @property
+    def reviewable(self):
+        return self.status in ("delivered", "test") and bool(self.delivery)
 
     def review(self, row):
         action, ref, reason = row
@@ -115,6 +119,15 @@ class Task:
             self.status = "accepted" if action == "accept" else "test"
 
 
+def required_options(mode, book, refs):
+    """Use the same visible references for the leader menu and validation."""
+    if mode.op == "submit_answer":
+        return {"answer": [r for r in refs if book.facts[r].node == mode.node
+                           and isinstance(book.facts[r].value, str)]}
+    options = port_options(mode.node, book.interfaces.get(mode.node, {}), book, refs)
+    return {key: options[key] for key in mode.inputs}
+
+
 def assignments(rows, choices, book, refs, offset):
     if not isinstance(rows, dict):
         raise ValueError("Expected assign by station.")
@@ -125,15 +138,16 @@ def assignments(rows, choices, book, refs, offset):
             raise ValueError("Unknown operation.")
         owner, mode, output = choices[pick]
         hint, must = row.get("hint", ""), row.get("must", {})
-        if owner != role or not isinstance(hint, str) or not isinstance(must, dict):
-            raise ValueError("Invalid station or task.")
+        if owner != role:
+            raise ValueError(f"Pick {pick} belonged to {owner}, not {role}. Recheck current numbers.")
+        if not isinstance(hint, str) or not isinstance(must, dict):
+            raise ValueError("Use a string hint and a port-to-ID object for must.")
         if must:
-            options = port_options(mode.node, book.interfaces.get(mode.node, {}), book, refs)
-            if mode.op == "submit_answer":
-                options = {"answer": [r for r in refs if book.facts[r].node == mode.node
-                                      and isinstance(book.facts[r].value, str)]}
-            if any(k not in mode.inputs or r not in options[k] for k, r in must.items()):
-                raise ValueError("Invalid required reference.")
+            options = required_options(mode, book, refs)
+            for key, ref in must.items():
+                if key not in options or ref not in options[key]:
+                    raise ValueError(f"Invalid must for {role}/{mode.node}: {key}={ref}. "
+                                     "Use current port candidates or omit must.")
         task = Task(f"T{offset+len(tasks)+1}", mode.node, mode.op, list(mode.inputs),
                     output, must, compact(hint, 100))
         if "reveal" in row:

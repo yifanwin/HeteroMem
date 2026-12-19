@@ -8,7 +8,7 @@ import yaml
 from heteromem.setup_bench import ROOT
 from .batch import run_batch, score, stats
 
-VERSION = "v5.2-b"
+VERSION = "v5.3"
 OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 
@@ -16,9 +16,10 @@ def freeze(folder):
     cfg = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
     cfg.update(profile="v4", suite="v4b", variant="v5", leader_version=VERSION)
     zones = json.loads((ROOT / "cases/v4b.json").read_text())
-    jobs = [("mixed", c, s) for s in range(3) for c in zones]
+    arms = dict(mixed="Flash leads Qwen", independent="Qwen without a leader")
+    jobs = [(group, c, s) for s in range(3) for c in zones for group in arms]
     plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Native wins and complete handoff wins",
-                arms=dict(mixed="Flash leads Qwen"))
+                arms=arms)
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "plan.json").open("x") as f:
         json.dump(plan, f, indent=2)
@@ -37,10 +38,13 @@ def team_scores(folder):
         leaders = [c for c in calls if c["role"] == "leader"]
         cfg = trace["config"]
         assert len(leaders) == len(plans)
+        if group == "independent":
+            assert not leaders and all(c["model"] == cfg["small"] for c in calls)
         assert len(plans) + sum(c["review"] for c in calls) <= cfg["max_reviews"]
         assert len(calls) <= cfg["max_calls"] and len(trace["events"]) <= cfg["max_steps"]
         rows.append(dict(group=group, case=case, seed=trace["seed"], **stats(trace, reference),
                          plans=len(plans), valid_plans=sum("active" in p for p in plans),
+                         reviewed_plans=sum(bool(p.get("review")) for p in plans),
                          exhausted_after=plans[-1]["after"] if plans and len(plans)==cfg["max_reviews"] else "",
                          assigned=len(tasks), attempted_tasks=sum(bool(t["attempts"]) for t in tasks),
                          delivered=sum(bool(t["delivery"]) for t in tasks),

@@ -82,6 +82,19 @@ class TestV5(unittest.TestCase):
         ep.decisions.append({})
         self.assertIsNone(ep.next_role())
 
+    def test_rejection_feedback_until_next_valid_plan(self):
+        ep = episode()
+        ep.decisions = [{}] * 10
+        ep.expert = Sequence("large", [dict(PLAN, assign={"B": {"pick": 1}}), PLAN])
+        ep.leader.plan(ep)
+        ep.decisions.extend([{}] * 6)
+        ep.leader.plan(ep)
+        prompt = ep.calls[-1]["prompt"][1]["content"]
+        self.assertIn('No active tasks. Omit "review"', prompt)
+        self.assertIn("Pick 1 belonged to A, not B", prompt)
+        self.assertEqual(ep.leader.history[-1]["active"], {"A":"T1", "B":"T2"})
+        self.assertNotIn("Previous update rejected", ep.leader.view(ep, "pending")[0][1]["content"])
+
     def test_no_plan_without_worker_budget(self):
         ep = episode()
         ep.decisions = [{}]*10
@@ -212,6 +225,22 @@ def staged_episode():
 
 
 class TestVerification(unittest.TestCase):
+    def test_review_menu_and_port_candidates(self):
+        ep = staged_episode()
+        messages, choices, refs = ep.leader.view(ep, "difficulty")
+        text = messages[1]["content"]
+        self.assertIn("T1 | revise | -", text)
+        self.assertIn("T2 | accept/test/revise | E3.product", text)
+        pick = next(k for k, (_,_,out) in choices.items() if out == "hex_result")
+        line = next(s for s in text.splitlines() if s.startswith(f"C pick={pick} "))
+        self.assertIn("num2[E3.product", line)
+        ep.book.reject("terminal_2", "num2", "E3.product")
+        text = ep.leader.view(ep, "difficulty")[0][1]["content"]
+        line = next(s for s in text.splitlines() if "-> hex_result " in s and "pick=" in s)
+        self.assertNotIn("E3.product", line.split("num2[")[1].split("]")[0])
+        with self.assertRaisesRegex(ValueError, "num2=E3.product"):
+            assignments({"C":dict(pick=pick, must=dict(num2="E3.product"))}, choices, ep.book, refs, 2)
+
     def test_trial_accept_and_partial_replan(self):
         ep = staged_episode()
         a, b = ep.leader.tasks.values()

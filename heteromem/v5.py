@@ -2,7 +2,7 @@
 from dataclasses import asdict
 import json
 
-from .assignments import Task, assignments
+from .assignments import Task, assignments, required_options
 from .environment import ROLES
 from .v3.context import answer_candidate, compact, interface_line
 from .v3.dependencies import goal_support
@@ -12,9 +12,12 @@ from .v4.tasks import Task as Mode, tasks_for
 LEADERS = ("small", "mixed", "large")
 GROUPS = ("independent", *LEADERS, "expert")
 
-LEADER = """Lead A/B/C to escape. Diagnose failures from public observations. Keep unmentioned tasks. Review up to 3 current task IDs and assign at most one numbered operation per station. A number fixes owner, device, input mode and output. Optional must binds ports to IDs from Evidence only. Optional reveal on use_item requires seeing a specific new device. Workers choose actions.
-Review delivered/test results: accept for planning only, test with downstream instructions, or revise to cancel with reason. Arithmetic alone does not verify inputs. Cite exact delivery or event, '-' for unattempted. Before replacing any unfinished task explicitly revise it. Verified and accepted tasks can be replaced directly. Choose first from assigned or retained workers. Omit review on first plan. Short JSON only:
-{"goal":"stage goal","review":{"T1":["test","E9.product","try at terminal"]},"first":"B","assign":{"B":{"pick":5,"must":{"a":"E9.product"},"hint":"verify"}}}"""
+LEADER = """Lead A/B/C to escape using public observations. Return one short JSON object.
+Use "goal" (short text), "first" (one assigned or retained station) and "assign" (object keyed by station). Assign at most one operation per station. Each value needs an integer "pick" from that station's CURRENT menu; numbers change. Optional "hint" gives purpose. Workers choose actions.
+Omit "must" unless a specific input is necessary. If needed, map port names to single Evidence IDs from that pick's brackets. Candidates fit the port but may be wrong. Never bind a port without candidates. Avoid previously failed combinations. Optional "reveal" on use_item requires discovering that device.
+One invalid field rejects the entire update. Assign or review at least one task."""
+
+REVIEW = """Keep unmentioned tasks. Optional "review" maps up to three listed task IDs to [decision, citation, short reason]. Use the exact citation shown. Accept for planning only, test with downstream instructions, or revise to cancel. Use lowercase decisions. To replace unfinished work, revise it or accept its delivery first. Verified and accepted tasks may be replaced directly."""
 
 
 class Leader:
@@ -25,6 +28,7 @@ class Leader:
         self.count = 0
         self.last = 0
         self.reports = {}
+        self.rejection = ""
 
     def assignment(self, role):
         task = self.tasks.get(role)
@@ -79,7 +83,16 @@ class Leader:
         refs = [r for r in book.facts if not book.withdrawn(r)]
         lines = [f"Goal device {ep.room.goal}. Trigger {reason}. Remaining steps/calls/plans "
                  f"{ep.cfg['max_steps']-len(book.events)}/{ep.cfg['max_calls']-len(ep.calls)}/"
-                 f"{ep.cfg['max_reviews']-len(self.history)}", self.briefing()]
+                 f"{ep.cfg['max_reviews']-len(self.history)}"]
+        if self.rejection:
+            lines.append(f"Previous update rejected, nothing applied: {self.rejection}")
+        if self.tasks:
+            lines.extend([self.briefing(), REVIEW, "Active task ID | allowed decisions | citation"])
+            for task in self.tasks.values():
+                actions = "accept/test/revise" if task.reviewable else "revise"
+                lines.append(f"{task.id} | {actions} | {task.delivery or task.event or '-'}")
+        else:
+            lines.append('No active tasks. Omit "review". Only assign from the current menu.')
         lines.extend(f"{r} blocked: {msg}" for r,msg in self.reports.items())
         lines.extend(f"{senders} need {owner}/{node}.{port}" for (owner,node,port),senders in ep.requests.items())
         for task in self.tasks.values():
@@ -93,6 +106,7 @@ class Leader:
             if task.revealed:
                 lines.append(f"{task.id} revealed {task.revealed}")
         choices = {}
+        menu_lines = {}
         for role in ROLES:
             for node in sorted(ep.room.visible[role]):
                 modes = tasks_for(book, node, refs, ep.since[role][node])
@@ -108,7 +122,8 @@ class Leader:
                     for output in mode.outputs or ("",):
                         number = len(choices)+1
                         choices[number] = role, mode, output
-                        lines.append(f"{role} {number} {mode.op}({','.join(mode.inputs)}) -> {output or 'success'}")
+                        menu_lines[number] = len(lines)
+                        lines.append(f"{role} pick={number} {mode.op}({','.join(mode.inputs)}) -> {output or 'success'}")
         for e in book.events[-4:]:
             lines.append(f"{e['id']} {e['node']} {e['refs']} " + compact(e["error"] or e["published"], 75))
         lines.append("Evidence:")
@@ -120,6 +135,13 @@ class Leader:
                 shown.append(ref)
                 lines.append(line)
                 space -= len(line)+1
+        for number, (_, mode, _) in choices.items():
+            if not mode.inputs:
+                continue
+            for key, ids in required_options(mode, book, shown).items():
+                confirmed = book.accepted.get((mode.node, key))
+                ids.sort(key=lambda r: (r != confirmed, book.facts[r].role == "*"))
+                lines[menu_lines[number]] += f" {key}[{','.join(ids[:3])}]"
         return chat(LEADER, lines), choices, shown
 
     def update(self, data, choices, refs, ep, entry):
@@ -131,8 +153,10 @@ class Leader:
             raise ValueError("Expected a goal and at most three reviews.")
         tasks = assignments(data.get("assign", {}), choices, ep.book, refs, self.count)
         current = {t.id: t for t in self.tasks.values()}
-        if not (tasks or reviews) or not reviews.keys() <= current.keys():
-            raise ValueError("Empty update or unknown task.")
+        if not (tasks or reviews):
+            raise ValueError("Empty update. Assign or review a listed task.")
+        if not reviews.keys() <= current.keys():
+            raise ValueError(f"Unknown review IDs: {sorted(reviews.keys() - current.keys())}.")
         for tid, row in reviews.items():
             current[tid].check_review(row, ep.book)
         retained = {}
@@ -166,7 +190,7 @@ class Leader:
         if not reason:
             return
         messages, choices, refs = self.view(ep, reason)
-        if not choices and not any(t.status in ("delivered", "test") for t in self.tasks.values()):
+        if not choices and not any(t.reviewable for t in self.tasks.values()):
             return
         result = ep.expert.generate(messages, ep.cfg["max_output"])
         result.update(role="leader", review=False)
@@ -176,8 +200,10 @@ class Leader:
         self.history.append(entry)
         try:
             self.update(json.loads(result["raw"]), choices, refs, ep, entry)
+            self.rejection = ""
         except ValueError as exc:
             result["error"] = str(exc)
+            self.rejection = compact(exc, 160)
 
     def observe(self, ep, role, action, d):
         task = self.tasks.get(role)
