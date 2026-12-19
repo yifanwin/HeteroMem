@@ -1,4 +1,4 @@
-"""Score paired mixed-model V3.1 and V3.2 runs. Reference labels are offline only."""
+"""Score paired mixed-model V3 runs. Reference labels are offline only."""
 import argparse
 import csv
 import json
@@ -108,15 +108,56 @@ def candidate_counts(trace, reference):
     return counts
 
 
-def compare(pilot, v32=False):
-    root = OUT / ("v3.2" if v32 else "v3.1")
+def output_counts(trace, reference):
+    """Count a terminal output once per required mode, irrespective of later retries."""
+    goal = trace["goal"]
+    required = {}
+    answers = []
+    for a in reference["actions"]:
+        result = a["result"]
+        if a["node"] == goal:
+            answers.extend((result.get("output_values") or result.get("content") or {}).values())
+        if a["node"].startswith("terminal_") and len(a["args"]) == 1:
+            required[a["node"], next(iter(a["args"]))] = result["output_values"]
+    attempted, produced = set(), set()
+    reached, wrong = False, 0
+    for e in trace["events"]:
+        result = e["result"]
+        if e["op"] == "submit_answer":
+            wrong += not result.get("is_win")
+        if e["node"] == goal and not e["error"]:
+            values = result.get("output_values") or result.get("content") or {}
+            reached |= any(v in answers for v in values.values())
+        if e["op"] == "tool_call" and len(e["args"]) == 1:
+            mode = (e["node"], next(iter(e["args"])))
+            if mode in required:
+                attempted.add(mode)
+                if not e["error"] and result.get("output_values") == required[mode]:
+                    produced.add(mode)
+    # Count only NEW objects a regional model actually saw, excluding unrevealed descendants.
+    inspected = {e["node"] for e in trace["events"] if e["op"] == "investigate"}
+    skipped = {a["node"] for a in reference["actions"] if a["op"] == "investigate"} - inspected
+    displayed = set()
+    for d in trace["decisions"]:
+        call = trace["calls"][d.get("final_call", d["actor_call"]) - 1]
+        displayed.update(line.split(" NEW ", 1)[0] for line in call["prompt"].splitlines() if " NEW " in line)
+    missing = skipped & displayed
+    return dict(single_modes=len(required), single_attempted=len(attempted),
+                single_produced=len(produced), goal_reached=int(reached),
+                wrong_submissions=wrong, wrong_submit_runs=int(wrong > 0),
+                uninspected=len(missing), failed_with_uninspected=int(bool(missing) and trace["stop"] != "win"))
+
+
+def compare(pilot, version="v31"):
+    root = OUT / ("v3." + version[-1])
     keys = list(PILOT) if pilot else [(case, seed)
         for case in list(json.loads((ROOT / "cases/zones.json").read_text()))[1:] for seed in range(3)]
     rows, totals = [], []
     configs, wins = {}, {}
-    versions = ("c", "v32") if v32 else ("v3", "a", "b", "c", "d")
+    versions = {"v31": ("v3", "a", "b", "c", "d"), "v32": ("c", "v32"),
+                "v33": ("v32", "v33")}[version]
     for name in versions:
-        folder = {"v3": OUT / "v3", "v32": OUT / "v3.2"}.get(name, OUT / "v3.1" / name)
+        folder = {"v3": OUT / "v3", "v32": OUT / "v3.2", "v33": OUT / "v3.3"}.get(name, OUT / "v3.1" / name)
         part = []
         for case, seed in keys:
             path = folder / "mixed" / case / str(seed) / "trace.json"
@@ -125,14 +166,16 @@ def compare(pilot, v32=False):
             cfg = dict(t["config"])
             variant = cfg.pop("variant", "v3")
             assert variant == name
-            if name == "v32":
+            if name in ("v32", "v33"):
                 answer_hint = cfg.pop("answer_hint")
                 assert answer_hint is True
             assert configs.setdefault((case, seed), cfg) == cfg
             ref = json.loads((ROOT / f"outputs/reference/{case}.json").read_text())
             row, _ = measure(t, ref)
-            if v32:
+            if version != "v31":
                 row.update(candidate_counts(t, ref))
+            if version == "v33":
+                row.update(output_counts(t, ref))
             baseline = wins.setdefault((case, seed), row["won"])
             row.update(diagnosis(t, ref), gained=int(row["won"] > baseline), lost=int(row["won"] < baseline))
             part.append(row)
@@ -150,6 +193,8 @@ def compare(pilot, v32=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--pilot", action="store_true")
-    parser.add_argument("--v32", action="store_true", help="Compare V3.2 with V3.1-C")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--v32", dest="version", action="store_const", const="v32", default="v31")
+    group.add_argument("--v33", dest="version", action="store_const", const="v33")
     args = parser.parse_args()
-    compare(args.pilot, args.v32)
+    compare(args.pilot, args.version)

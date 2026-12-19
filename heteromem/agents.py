@@ -93,11 +93,15 @@ def options_for(book: Notebook, node, ports, cfg, refresh=(), *, visible=None):
     has_data = False
     pools = []
     named = named_sources(book, node) if cfg.get("grounded") else set()
+    diverse = cfg.get("diverse", False)
+    partial = diverse and node.startswith("terminal_") and len(ports) == 1
     available = set()
     for port in ports:
         key = port["name"]
         hints = port.get("upstream_from")
         fixed = book.accepted.get((node, key))
+        if diverse and fixed and ((visible is not None and fixed not in visible) or book.blocked(node, key, fixed)):
+            fixed = None
         scored = []
         matched = False
         for r, f in book.facts.items():
@@ -127,18 +131,25 @@ def options_for(book: Notebook, node, ports, cfg, refresh=(), *, visible=None):
                 score -= 2 * (f.value in initial)
                 if port["type"] == "Text_Generic":
                     score += int(not compatible("Big_Int", f) and not compatible("File_Id", f))
+                if diverse:
+                    if key == "fingerprint_input" and str(f.value).lower().startswith(("fp_", "fingerprint")):
+                        score += 3
+                    if port["type"] == "Hex_String" and re.search("[a-fA-F]", str(f.value)):
+                        score += 1
+                    if key in ("from_base", "to_base") and str(f.value) in ("2","8","10","16","32","36"):
+                        score += 2
             scored.append((score, r))
         if not scored or (hints and not matched):
             return [], 0
         pools.append(sorted(scored, key=lambda x: -x[0])[:cfg["options"]])
-    if related and not has_data and "input" in narrative.lower():
+    if related and not has_data and "input" in narrative.lower() and not partial:
         return [], 0
     candidates = []
     for combo in product(*pools):
         refs = {port["name"]: item[1] for port, item in zip(ports, combo)}
         if refresh and not any(r in refresh for r in refs.values()):
             continue
-        if available and not available.issubset({book.facts[r].node for r in refs.values()}):
+        if available and not partial and not available.issubset({book.facts[r].node for r in refs.values()}):
             continue
         args = book.expand(node, refs)
         if any(e["args"] == args for e in past):
@@ -147,6 +158,16 @@ def options_for(book: Notebook, node, ports, cfg, refresh=(), *, visible=None):
         score -= 4 * (len(refs) - len(set(refs.values())))
         candidates.append((score, refs))
     candidates.sort(key=lambda x: -x[0])
+    if diverse:
+        # Keep the best clue score. Break ties by covering new values across the first three rows.
+        used = set()
+        for i in range(min(3, len(candidates))):
+            best = candidates[i][0]
+            choices = (j for j in range(i, len(candidates)) if candidates[j][0] == best)
+            j = max(choices, key=lambda j: len({book.facts[r].value for r in candidates[j][1].values()} - used))
+            row = candidates.pop(j)
+            candidates.insert(i, row)
+            used.update(book.facts[r].value for r in row[1].values())
     # Prefer public source devices, then stations with matching shared evidence.
     priority = 5 if not related else 1
     if related and candidates and candidates[0][0] >= 4:

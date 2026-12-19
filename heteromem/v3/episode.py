@@ -6,6 +6,7 @@ from ..environment import ROLES
 from ..memory import Notebook
 from ..setup_bench import REV
 from .context import answer_candidate, candidate_hints, suggest_arguments, view
+from .dependencies import goal_support, guidance, missing_outputs
 from .protocol import Action, check, parse
 from .recovery import alternatives, cycle, parse_plan, team_view
 
@@ -22,7 +23,7 @@ class Episode:
         self.waiting, self.reviewed = set(), []
         self.requests, self.corrections = {}, {}
         self.idle = {role: [] for role in ROLES}
-        self.recover = cfg.get("variant") in ("a", "c", "d", "v32")
+        self.recover = cfg.get("variant") in ("a", "c", "d", "v32", "v33")
         self.diverted = set()
         self.restarted = False
         self.team_reviewed = False
@@ -75,23 +76,40 @@ class Episode:
                             can_review=(not advice and remaining[2] > 0 and self.group != "periodic"
                                         and not correction.startswith("Review unavailable")))
         candidates = {}
-        if cfg.get("variant") == "v32" and not expert:
-            candidates = candidate_hints(self.book, self.room.visible[role], refs, cfg, self.seed)
+        notes = []
+        if cfg.get("variant") in ("v32", "v33") and not expert:
+            local = self.room.visible[role]
+            planning = cfg["variant"] == "v33"
+            needs = missing_outputs(self.book, refs, self.requests) if planning else None
+            candidates = candidate_hints(self.book, local, refs, cfg, self.seed, needs)
             prompt = suggest_arguments(prompt, candidates)
+            if planning:
+                detail = guidance(self.book, local, candidates, needs)
+                if detail:
+                    notes.append(detail)
             goal = self.room.goal
-            if cfg.get("answer_hint") and goal in self.room.visible[role]:
+            if cfg.get("answer_hint") and goal in local:
                 ref = answer_candidate(self.book, goal, refs)
+                if ref and planning:
+                    supported, reason = goal_support(self.book, ref, refs)
+                    notes.append(reason if supported else reason + ". Source unverified. Obtain better evidence before submitting.")
+                    if not supported:
+                        ref = None
                 if ref:
                     args = {"answer": ref}
                     candidates.setdefault(goal, []).append(args)
                     submit = dict(action="submit_answer", node_id=goal, arguments=args)
-                    prompt += ("\nYour goal device produced a string. If it solves the goal, submit it now. "
-                               "Suggested action: " + json.dumps(submit, separators=(",", ":")))
+                    notes.append("Your goal device produced a string. If it solves the goal, submit it now. "
+                                 "Suggested action: " + json.dumps(submit, separators=(",", ":")))
+            if notes:
+                prompt += "\n" + "\n".join(notes)
         policy = self.expert if expert else self.actor
         result = policy.generate(prompt, cfg["max_output"])
         result.update(role="expert" if expert else role, review=expert, retrieved=refs)
         if candidates:
             result["candidates"] = candidates
+        if cfg.get("variant") == "v33" and notes:
+            result["guidance"] = notes
         self.calls.append(result)
         try:
             action = parse(result["raw"])

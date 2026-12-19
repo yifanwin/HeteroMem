@@ -4,6 +4,8 @@
 
 ## V3 自主行动
 
+参见[课程要求与下一轮设计草案](reports/plan/课程要求与下一轮设计.md)和[V3.3 行动提示诊断](reports/delivery/v3.3/提示词诊断.md)。候选题单和单步测试不改变正式评测。
+
 见[课程评测方案和启动记录](reports/plan/课程评测方案.md)、[V3 配置](configs/v3.yaml)和[开发关离线回放](outputs/qwen4-deepseek/v3-dev/Replay.html)。V3 保留模型和分区，区域 Agent 自主生成 JSON 动作。复核时由本区再决定是否采用建议。旧版报告、PPT 和回放仍对应 V2。
 
 按下文完成环境、题库、本地权重与 API 密钥准备。首次使用需运行 `python -m heteromem.reference` 准备离线标签。四卡并行脚本按全小、动态混合、短记忆、定期复核依次接收 GPU 编号，全大单独使用 API。每组 36 局，全部退出后自动汇总并回放。示例卡号请按实时占用调整。
@@ -70,6 +72,31 @@ find "$out" -name trace.json | wc -l
 单次运行入口为 `python -m heteromem.runner --profile v3 --variant v32 --groups mixed --gpu-memory-utilization 0.68`。批量脚本会评分、回放并生成配对 CSV，要求本地已有 V3.1-C 对应轨迹及离线参考。重算时运行 `.venv/bin/python -m scripts.compare_v31 --v32`，仅诊断集加 `--pilot`。用 `.venv/bin/python scripts/replay.py --v32` 生成 `$out/Replay.html`。展开“最终决策时的参数候选”查看候选与实际引用。
 
 单步对照另存于 `$out/probe`。先运行 `.venv/bin/python -m scripts.probe_v32`，从 C 版轨迹固定每局首个符合条件的多选现场。再用 `nvidia-smi` 确认空闲卡，运行 `CUDA_VISIBLE_DEVICES=6 .venv/bin/python -m scripts.probe_v32 --run`（替换卡号）。这两条命令分别重建现场表和模型输出，均会覆盖对应的单步文件。
+
+### V3.3 输出需求与提交来源对照
+
+[实验记录](reports/delivery/v3.3/实验记录.md)与 V3.2 的混合组逐局配对。V3.3 展示终端各模式的输出和缺失字段，同分候选优先覆盖不同值。工具结果只有在输入来源有依据时才推荐提交，Agent 保留自主输入与提交权限。
+
+沿用上节的 systemd 启动命令，将 `mode` 改为 `v33`，按实时负载选择 GPU。结果在 `outputs/qwen4-deepseek/v3.3`。只跑上节三个诊断组合可用 `pilot33`。批量完成后自动核对 V3.2 配对结果，手动重算用 `.venv/bin/python -m scripts.compare_v31 --v33`。运行 `.venv/bin/python scripts/replay.py --v33` 可生成两版的 `Replay.html`，逐轮查看输出需求、提交依据与参数建议。
+
+单步对照要求保留 V3.2 的 `probe/sites.json` 和 V3.1-C 原轨迹。以下命令在 V3.3 的 `probe` 下重建同一批决策现场，比较两版的候选列表。第二条 Python 命令请按实际空闲卡替换卡号。
+
+```bash
+.venv/bin/python -m scripts.probe_v32 --v33
+nvidia-smi
+free -h
+CUDA_VISIBLE_DEVICES=6 .venv/bin/python -m scripts.probe_v32 --v33 --run
+```
+
+用 V3.3 的 36 条 mixed 轨迹复测角色和规则提示。第一步固定现场，第二步用空闲 GPU 做本地单步推理，最后一步回放历史前缀并检查动作。结果写入 `outputs/qwen4-deepseek/v3.3/prompt_probe/`。
+
+```bash
+.venv/bin/python -m scripts.probe_prompt
+nvidia-smi
+free -h
+CUDA_VISIBLE_DEVICES=2 .venv/bin/python -m scripts.probe_prompt --run
+.venv/bin/python -m scripts.probe_prompt --score
+```
 
 ## 直接查看第二版交付数据
 

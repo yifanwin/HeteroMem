@@ -145,8 +145,8 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3"), default="main")
-    parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32"),
-                        help="V3.1 a/b/c/d or V3.2 with optional ranked argument combinations")
+    parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32", "v33"),
+                        help="V3.1 a/b/c/d, V3.2 candidates or V3.3 output and source guidance")
     parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX","COUNT"),
                         help="Run a zero-based slice of the fixed job list")
     parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
@@ -167,7 +167,7 @@ def main():
         cfg["profile"] = "v3"
         if args.variant:
             cfg["variant"] = args.variant
-        if args.variant == "v32":
+        if args.variant in ("v32", "v33"):
             cfg["answer_hint"] = True
     elif args.profile != "main":
         cfg.update(refresh=True, grounded=args.profile in ("grounded", "v2"))
@@ -178,8 +178,8 @@ def main():
     if cfg.get("large_base_url"):
         base /= "qwen4-deepseek"
     name = Path("v3.1") / args.variant if args.variant else Path(args.profile)
-    if args.variant == "v32":
-        name = Path("v3.2")
+    if args.variant in ("v32", "v33"):
+        name = Path("v3." + args.variant[-1])
     folder = args.out or (base / "transfer" if transfer else base) / name
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())

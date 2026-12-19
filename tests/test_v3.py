@@ -14,10 +14,11 @@ from heteromem.model import ChatPolicy
 from heteromem.reference import DEV
 from heteromem.setup_bench import ROOT
 from heteromem.v3.context import answer_candidate, candidate_hints, view
+from heteromem.v3.dependencies import goal_support, guidance, missing_outputs, output_fields
 from heteromem.v3.episode import Episode
 from heteromem.v3.protocol import Action, check, port_options
 from heteromem.v3.recovery import cycle, parse_plan
-from scripts.compare_v31 import candidate_counts
+from scripts.compare_v31 import candidate_counts, output_counts
 
 
 CONFIG = dict(yaml.safe_load((ROOT / "configs/v3.yaml").read_text()), profile="v3")
@@ -227,6 +228,78 @@ class Autonomous(unittest.TestCase):
         b.record("A",goal,"submit_answer", {"answer":"E1.content"}, {"answer":"value"}, {"is_win":False})
         ep.call("A")
         self.assertNotIn("candidates", ep.calls[-1])
+
+    def test_missing_mode_survives_success_of_a_different_mode(self):
+        b = Notebook(["7","9"])
+        node = "terminal_2"
+        info = dict(inputs=[dict(name=k,type="Big_Int") for k in ("num1","num2")],
+                    outputs=[dict(name="text_result",type="Text_Generic",description="Text for partial input"),
+                             dict(name="hex_result",type="Hex_String",description="Hex for both inputs")],
+                    narrative="The Central Terminal. Requires input from the Outer Engine.")
+        b.record("A",node,"investigate",{}, {}, {"details":info})
+        b.record("B","reader","investigate",{}, {}, {"inputs":[dict(name="x",type="Text_Generic")],
+                 "narrative":"The Reader. It requires input from the Central Terminal."})
+        b.record("A",node,"tool_call",{"num1":"P0","num2":"P1"},{"num1":"7","num2":"9"},
+                 {"output_values":{"hex_result":"ae"}})
+        refs = list(b.facts)
+        needs = missing_outputs(b, refs)
+        self.assertEqual(needs, {(node,"text_result"):["reader"]})
+        self.assertEqual(output_fields(node,info,["num1","num2"]), ["hex_result"])
+        hints = candidate_hints(b,[node],refs,dict(CONFIG,variant="v33"),0,needs)
+        self.assertEqual(hints[node], [{"num1":"P0"}])
+        self.assertIn("text_result for reader",guidance(b,[node],hints,needs))
+        b.record("A",node,"tool_call",{"num1":"P0"},{"num1":"7"},{"output_values":{"text_result":"ok"}})
+        self.assertFalse(missing_outputs(b,list(b.facts)))
+
+    def test_goal_advice_requires_supported_ancestry(self):
+        b = Notebook(["guess"])
+        for node, port in [("encoder",dict(name="text",type="Text_Generic")),
+                           ("goal",dict(name="input",type="Text_Generic",upstream_from="encoder.value"))]:
+            b.record("A",node,"investigate",{}, {}, {"inputs":[port]})
+        b.record("A","encoder","tool_call",{"text":"P0"},{"text":"guess"},{"output_values":{"value":"abc"}})
+        b.record("A","goal","tool_call",{"input":"E3.value"},{"input":"abc"},{"output_values":{"out":"xyz"}})
+        self.assertFalse(goal_support(b,"E4.out",list(b.facts))[0])
+        b.notes["E3.text"].state = "confirmed"
+        self.assertTrue(goal_support(b,"E4.out",list(b.facts))[0])
+        self.assertFalse(goal_support(b,"E4.out",["E4.out"])[0])
+
+    def test_v33_diversity_and_request_priority(self):
+        b = Notebook(["1","2","3","4"])
+        for node in ("first","second"):
+            b.interfaces[node] = dict(inputs=[dict(name=k,type="Big_Int") for k in ("a","b")],
+                                      outputs=[dict(name="out",type="Big_Int")])
+        needs = missing_outputs(b,list(b.facts),[("A","second","out")])
+        result = candidate_hints(b,list(b.interfaces),list(b.facts),dict(CONFIG,variant="v33"),0,needs)
+        self.assertEqual(next(iter(result)), "second")
+        self.assertEqual(len({r for row in result["second"][:2] for r in row.values()}),4)
+
+    def test_v33_replays_guidance_and_excludes_reviewer(self):
+        commands = [dict(action="investigate",node_id="zlib_deflate"),dict(action="wait"),
+                    dict(action="request_expert",node_id="zlib_deflate"),dict(action="wait")]
+        policies = {"small":Script("small",commands),"large":Script("large",[dict(action="wait")])}
+        ep = Episode(self.room,dict(CONFIG,variant="v33",answer_hint=True,max_calls=5),"mixed",policies,0)
+        t = ep.trace(DEV,"mixed",0)
+        self.assertTrue(t["calls"][-2]["review"])
+        self.assertNotIn("guidance",t["calls"][-2])
+        self.assertNotIn("candidates",t["calls"][-2])
+        self.assertIn("zlib_deflate(text) -> hex", t["calls"][-1]["guidance"][0])
+        verify(json.loads(json.dumps(t)),ZONE)
+        t["calls"][-1]["guidance"].clear()
+        with self.assertRaises(AssertionError):
+            verify(t,ZONE)
+
+    def test_count_single_output_once_and_exclude_wrong_values(self):
+        goal = "terminal_2"
+        expected = dict(node=goal,op="tool_call",args={"num1":"5"},
+                        result={"output_values":{"text_result":"right"}},error="")
+        wrong = dict(expected,result={"output_values":{"text_result":"wrong"}})
+        t = dict(goal=goal,events=[wrong],decisions=[],stop="call_limit")
+        ref = dict(actions=[expected])
+        row = output_counts(t,ref)
+        self.assertEqual((row["single_attempted"],row["single_produced"],row["goal_reached"]),(1,0,0))
+        t["events"].extend([expected,expected])
+        row = output_counts(t,ref)
+        self.assertEqual((row["single_attempted"],row["single_produced"],row["goal_reached"]),(1,1,1))
 
     def test_pending_request_keeps_independent_work_and_finds_cycle(self):
         ep = Episode(self.room, dict(CONFIG, variant="a"), "small", {"small": None}, 0)

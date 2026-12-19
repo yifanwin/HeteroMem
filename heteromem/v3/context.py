@@ -4,6 +4,7 @@ import random
 
 from ..agents import compatible, options_for
 from ..memory import Notebook
+from .dependencies import output_fields
 from .protocol import input_modes, port_options
 
 RULES = """Cooperate to escape the locked room. Decide the next action at your own station.
@@ -12,8 +13,7 @@ Arguments must be EXACT Evidence IDs, never literal values. '=' is fixed, '<-' r
 Match source names in clues. Prefer public inputs for standalone tools. All outputs are shared automatically.
 Prioritize new discoveries and opening locked containers. Try other untested inputs after errors.
 Use wait when your work is complete. Do NOT repeat solved calls or request outputs already in Evidence.
-A returned value does not prove a guess. Correct mistakes, do not repeat identical attempts.
-When your goal output appears submit its reference immediately."""
+A returned value does not prove a guess. Correct mistakes, do not repeat identical attempts."""
 
 
 def compact(value, width=64):
@@ -88,11 +88,13 @@ def operations(node, info, public, book, allowed, by_port=False):
     return commands
 
 
-def candidate_hints(book, local, refs, cfg, seed):
+def candidate_hints(book, local, refs, cfg, seed, needs=None):
     """V2 ranks untried inputs inside a device. No task selection or forced choice."""
     nodes = list(local)
     random.Random(seed).shuffle(nodes)
     visible = set(refs)
+    diverse = cfg.get("variant") == "v33"
+    rank_cfg = dict(recent=cfg["recent"], grounded=True, options=8, diverse=diverse)
     pools = []
     for node in nodes:
         info = book.interfaces.get(node, {})
@@ -101,15 +103,16 @@ def candidate_hints(book, local, refs, cfg, seed):
             continue
         by_name = {p["name"]: p for p in ports}
         for mode in input_modes(node, by_name):
-            options, _ = options_for(book, node, [by_name[k] for k in mode],
-                                     dict(recent=cfg["recent"], grounded=True, options=8),
-                                     visible=visible)
+            options, _ = options_for(book, node, [by_name[k] for k in mode], rank_cfg, visible=visible)
             if options:
-                pools.append((node, options))
+                missing = needs and any((node, f) in needs for f in output_fields(node, info, mode))
+                pools.append((bool(missing), node, options))
+    if diverse:
+        pools.sort(key=lambda pool: not pool[0])
     # Give each input mode a chance before adding second and third choices.
     shown = {}
     for rank in range(3):
-        for node, options in pools:
+        for _, node, options in pools:
             if rank >= len(options):
                 continue
             row = options[rank]
@@ -150,8 +153,13 @@ def view(room, book: Notebook, role, seed, cfg, recent, remaining, *, inbox=(), 
     public = {v: f"P{i}" for i,v in enumerate(room.public)}
     local = list(room.visible[role])
     rng.shuffle(local)
-    header = [RULES, f"You control station {role}. Goal device ID: {room.goal}. Remaining actions/calls/reviews: {remaining}."]
-    by_port = cfg.get("variant") in ("b", "c", "d", "v32")
+    rules = RULES + "\nWhen your goal output appears submit its reference immediately."
+    if cfg.get("variant") == "v33":
+        rules = RULES + (
+            "\nSubmit goal item contents promptly. For tool outputs check the input sources first. "
+            "A conversion can succeed on wrong inputs.")
+    header = [rules, f"You control station {role}. Goal device ID: {room.goal}. Remaining actions/calls/reviews: {remaining}."]
+    by_port = cfg.get("variant") in ("b", "c", "d", "v32", "v33")
     if by_port:
         header.append("Each input has its own allowed IDs. Keep filled IDs. A missing input blocks that mode; "
                       "obtain its source first. Allowed does not mean correct.")
@@ -213,10 +221,10 @@ def view(room, book: Notebook, role, seed, cfg, recent, remaining, *, inbox=(), 
             actions.append("Feedback on your previous action: " + correction)
         if advice:
             actions.append("Independent suggestion (check it yourself, choose your final action): " + advice)
-    return memory_section(header, actions, book, role, local, initial, allowed, events, cfg, rng)
+    return memory_section(header, actions, book, role, local, initial, allowed, events, cfg, rng, by_port)
 
 
-def memory_section(header, actions, book, role, local, initial, allowed, events, cfg, rng):
+def memory_section(header, actions, book, role, local, initial, allowed, events, cfg, rng, by_port):
     # Use the same conservative character allowance for both backends.
     limit = min(8000, cfg["context"]*2)
     space = limit - len("\n".join(header + actions)) - 160
@@ -232,7 +240,7 @@ def memory_section(header, actions, book, role, local, initial, allowed, events,
         if len(line)+1 <= space - 650:
             refs.append((ref,line))
             space -= len(line)+1
-    if cfg.get("variant") in ("b", "c", "d", "v32"):
+    if by_port:
         # Reserve space for signatures built from exactly the displayed references.
         while True:
             ids = [r for r, _ in refs]
@@ -249,7 +257,7 @@ def memory_section(header, actions, book, role, local, initial, allowed, events,
     kinds = sorted({p["type"] for n in local for p in (book.interfaces.get(n, {}).get("inputs")
                                                      or book.interfaces.get(n, {}).get("required_inputs", []))})
     shown = [r for r, _ in refs]
-    if cfg.get("variant") in ("b", "c", "d", "v32"):
+    if by_port:
         kinds = []
     for kind in kinds:
         valid = [r for r, _ in refs if compatible(kind, book.facts[r]) and not book.withdrawn(r)]
