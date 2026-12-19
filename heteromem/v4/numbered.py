@@ -7,6 +7,7 @@ from ..v3.dependencies import missing_outputs, supported_chain
 from ..v3.protocol import Action, parse
 from .context import View, chat, encode, evidence, fact_line
 from .frontier import bundles
+from .review import Question
 from .tasks import tasks_for
 
 
@@ -17,6 +18,12 @@ You may instead send a complete local action JSON with action, node_id and argum
 RANKED_WORKER = """Choose one action at your station. Return only {"choice":1} for the recommended action, or replace 1 with another current menu number. Omit explanations.
 The first option is ranked using observed dependencies. Prefer it unless a specific clue, rejected input or team request supports a better choice. Submit a fresh goal output immediately, before unrelated work. If the only choice is wait, select it.
 You may also send a complete local action JSON with action, node_id and arguments using displayed evidence IDs."""
+
+WORKER_REVIEW = """Select one local action. Return only {"choice":1} for the ranked default, or another current number.
+Choose the first option for routine discovery, clear inputs, waiting and immediate submission of new goal outputs. Only deviate when concrete source clues, an earlier rejection or a review justify it. Review advice applies to this turn alone. You decide.
+You can also send a complete local action JSON using displayed evidence IDs."""
+
+REVIEWER = """Compare two local actions using inspected interfaces, evidence provenance and prior failures. Prefer the supported upstream source over a speculative recombination. A successful calculation alone does not confirm its inputs. Decide only this turn. Return JSON with integer "choice" from the two listed numbers and a short "reason" citing the decisive clue."""
 
 
 def local_menu(ep, role, nodes, refs, tasks):
@@ -55,7 +62,7 @@ def local_menu(ep, role, nodes, refs, tasks):
     return moves, available
 
 
-def view(ep, role):
+def view(ep, role, advice=""):
     room, book = ep.room, ep.book
     nodes = list(room.visible[role])
     random.Random(ep.seed).shuffle(nodes)
@@ -65,6 +72,8 @@ def view(ep, role):
     lines = [f"Station {role}. Goal device {room.goal}. Steps left: {ep.cfg['max_steps']-len(book.events)}."]
     if ep.leader and ep.leader.tasks:
         lines.append(ep.leader.briefing())
+    if advice:
+        lines.append(advice)
     for note in (ep.corrections.get(role), ep.redirect.get(role)):
         if note:
             lines.append(compact(note, 160))
@@ -114,7 +123,57 @@ def view(ep, role):
             shown.append(ref)
             space -= len(line)+1
     worker = RANKED_WORKER if ep.selective else WORKER
+    if ep.paired_review:
+        worker = WORKER_REVIEW
     return View(chat(worker, lines + menu), shown, tasks, candidates, assignment_ready=available), moves
+
+
+def challenge(ep, proposal, d):
+    """Compare competing inputs, or revisit a device after two consecutive rejections."""
+    moves, book = ep.moves, ep.book
+    if not proposal or proposal.action not in ("tool_call", "use_item") or proposal not in moves:
+        return
+    if moves[0].action not in ("tool_call", "use_item"):
+        return
+    node = proposal.node_id
+    previous = [e for e in book.events if e["node"] == node and e["op"] == proposal.action][-2:]
+    failed = len(previous) == 2 and all(e["error"] or not e["result"].get("ok", True) for e in previous)
+    if failed:
+        other = next((m for m in moves if m != proposal and m.action in ("tool_call", "use_item")), None)
+        if not other:
+            return
+        reason = "two_failures"
+    else:
+        other = moves[0]
+        different = set(proposal.arguments.items()) ^ set(other.arguments.items())
+        if not any(book.facts[r].role not in ("*", d["role"]) for _, r in different):
+            return
+        reason = "cross_disagreement"
+    pair = sorted([moves.index(proposal)+1, moves.index(other)+1])
+    refs = list(dict.fromkeys(r for i in pair for r in moves[i-1].arguments.values()))
+    lines = [f"Station {d['role']}. Goal {ep.room.goal}. Trigger {reason}. Worker pick {moves.index(proposal)+1}."]
+    public = {v:f"P{i}" for i,v in enumerate(ep.room.public)}
+    for i in pair:
+        m = moves[i-1]
+        lines.append(f"{i}. {m.action} {m.node_id} {encode(m.arguments)}")
+        lines.append(compact(interface_line(m.node_id, book.interfaces[m.node_id], public), 380))
+    for r in refs:
+        lines.append(fact_line(book, r))
+        if book.lineage.get(r):
+            lines.append("Produced from " + compact(book.events[int(r.split(".")[0][1:])-1]["refs"], 120))
+    for e in previous:
+        lines.append(f"{e['id']} {node} {e['refs']} " + compact(e["error"] or e["published"], 130))
+    d["review_choices"] = pair
+    return Question(reason, node, refs, (reason, proposal, other)), chat(REVIEWER, lines)
+
+
+def advice_choice(raw, moves, pair):
+    action = decode(raw, moves, accept_digits=True)
+    if action not in [moves[i-1] for i in pair]:
+        raise ValueError("Review must choose one of the two candidates.")
+    number = moves.index(action)+1
+    reason = compact(json.loads(raw).get("reason", ""), 140)
+    return action, f"Review suggests choice {number}. {reason}"
 
 
 def decode(raw, moves, *, accept_digits=False):

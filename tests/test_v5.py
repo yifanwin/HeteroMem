@@ -16,8 +16,8 @@ from heteromem.v4.context import actor_view
 from heteromem.v4.episode import Episode
 from heteromem.v5 import GROUPS
 from heteromem.assignments import Task, assignments
-from scripts.batch import run_batch
-from scripts.v5 import freeze, primary_result
+from scripts.batch import run, run_batch
+from scripts.v5 import check_openings, freeze, primary_result, team_scores
 
 
 CASE = "420a410f"
@@ -42,6 +42,51 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_shared_proposal_then_review_and_free_worker_choice(self):
+        cfg = dict(CFG, leader_version="v5.6", max_calls=23)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for group in ("independent", "small", "mixed", "large"):
+                path = folder / group / CASE / "0"
+                policies = {s: Sequence(s, [dict(choice=1)]*23) for s in ("small", "large")}
+                if group == "mixed":
+                    policies["large"] = Sequence("large", [dict(choice=2, reason="Check source")])
+                run(group, CASE, 0, path / "trace.json", {CASE: ZONES}, cfg, policies)
+                trace = json.loads((path/"trace.json").read_text())
+                verify(trace, ZONES)
+                if group == "mixed":
+                    decision = trace["decisions"][-1]
+                    self.assertEqual(decision["trigger"], "two_failures")
+                    self.assertEqual(decision["final_call"], 23)
+                    self.assertIn("Review suggests choice 2", trace["calls"][-1]["prompt"][1]["content"])
+                    self.assertNotEqual(trace["calls"][-2]["action"], decision["chosen"])
+            check_openings(folder, [(CASE, 0)])
+            rows = {r["group"]:r for r in team_scores(folder)}
+            self.assertEqual(rows["independent"]["reviews"], 0)
+            self.assertEqual(rows["mixed"]["shared_calls"], 21)
+            self.assertEqual(rows["small"]["shared_calls"], 21)
+            self.assertEqual(rows["large"]["shared_calls"], 0)
+
+    def test_cross_disagreement_requires_different_remote_evidence(self):
+        ep = staged_episode()
+        ep.moves = [Action("tool_call", "terminal_2", {"num1":r}) for r in ("P0","P1","E3.product")]
+        d = dict(role="C")
+        self.assertIsNone(numbered.challenge(ep, ep.moves[1], d))
+        q, messages = numbered.challenge(ep, ep.moves[2], d)
+        self.assertEqual(q.reason, "cross_disagreement")
+        self.assertIn("E3.product", messages[1]["content"])
+        self.assertEqual(d["review_choices"], [1,3])
+        with self.assertRaises(ValueError):
+            numbered.advice_choice('{"choice":2}', ep.moves, d["review_choices"])
+
+    def test_no_review_without_budget_for_final_worker(self):
+        ep = episode(leader_version="v5.6", max_calls=22)
+        ep.actor = Sequence("small", [dict(choice=1)]*22)
+        trace = ep.trace(CASE,"mixed",0)
+        ep.expert.generate.assert_not_called()
+        self.assertEqual(trace["decisions"][20]["suppressed"], "budget")
+        verify(trace, ZONES)
+
     def test_mixed_must_beat_every_other_arm(self):
         wins = dict(large=16, small=15, mixed=17, independent=17)
         self.assertIn("FAIL", primary_result(wins))
@@ -138,6 +183,7 @@ class TestV5(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.args[0], "large")
             run_batch(plan, folder, "local", (0, 36), .72)
+            self.assertEqual(run.call_args_list[1].args[0], "independent")
             local.assert_called_once()
             self.assertCountEqual([c.args[0] for c in run.call_args_list],
                                   ["large", "small", "mixed", "independent"])

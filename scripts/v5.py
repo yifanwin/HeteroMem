@@ -1,4 +1,4 @@
-"""Paired V5 leader experiment. Use the V4B rooms and execution budgets."""
+"""Paired V5 review experiment. Use the V4B rooms and execution budgets."""
 import argparse
 import csv
 import json
@@ -8,7 +8,7 @@ import yaml
 from heteromem.setup_bench import ROOT
 from .batch import run_batch, score, stats
 
-VERSION = "v5.5"
+VERSION = "v5.6"
 OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 
@@ -16,8 +16,8 @@ def freeze(folder):
     cfg = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
     cfg.update(profile="v4", suite="v4b", variant="v5", leader_version=VERSION)
     zones = json.loads((ROOT / "cases/v4b.json").read_text())
-    arms = dict(large="Flash leads Flash", small="Qwen leads Qwen",
-                mixed="Flash leads Qwen", independent="Qwen without a leader")
+    arms = dict(large="Flash reviews Flash", small="Qwen reviews Qwen",
+                mixed="Flash reviews Qwen", independent="Qwen without review")
     jobs = [(group, c, s) for s in range(3) for c in zones for group in arms]
     plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Mixed native wins > every other arm on the same pairs",
                 secondary="Remote cost and local inference time",
@@ -36,38 +36,52 @@ def primary_result(wins):
     return f"Primary {verdict} | mixed {wins['mixed']} vs {rivals} {best} | margin {margin:+d} wins"
 
 
+def check_openings(folder, pairs):
+    """Compare the proposal that triggers review too. Its outcome can differ."""
+    for case, seed in pairs:
+        local = [json.loads((folder/group/case/str(seed)/"trace.json").read_text())
+                 for group in ("independent", "small", "mixed")]
+        base = local[0]
+        starts = []
+        for t in local[1:]:
+            first = next((d for d in t["decisions"] if d["review"]), None)
+            n = first["actor_call"] if first else len(t["calls"])
+            starts.append((n, first["trigger"] if first else None))
+            assert t["calls"][:n] == [dict(c, shared=True) for c in base["calls"][:n]]
+            assert not any(c.get("shared") for c in t["calls"][n:])
+            if first:
+                assert t["events"][:first["after"]] == base["events"][:first["after"]]
+            else:
+                assert t["events"] == base["events"] and len(base["calls"]) == n
+        assert starts[0] == starts[1], (case, seed, starts)
+    print("Verified common Qwen openings:", len(pairs))
+
+
 def team_scores(folder):
-    """Keep assignments separate from local reviews and verified handoffs."""
+    """Check the reviewer and account for shared opening calls separately."""
     rows = []
     for path in sorted(folder.glob("*/*/*/trace.json")):
         trace = json.loads(path.read_text())
         case, group = trace["case"], trace["group"]
         reference = json.loads((ROOT / "outputs/reference" / f"{case}.json").read_text())
-        plans = trace.get("plans", [])
-        tasks = [t for p in plans for t in p["tasks"].values()]
         calls = trace["calls"]
-        leaders = [c for c in calls if c["role"] == "leader"]
         cfg = trace["config"]
-        assert len(leaders) == len(plans)
-        assert group != "independent" or not leaders
+        assert not trace.get("plans")
+        reviews = [c for c in calls if c["review"]]
+        assert group != "independent" or not reviews
         for call in calls:
-            flash = group == "large" or (group == "mixed" and call["role"] == "leader")
+            assert call["review"] == (call["role"] == "expert") and call["role"] != "leader"
+            flash = group == "large" or (group == "mixed" and call["review"])
             assert call["model"] == cfg["large" if flash else "small"]
-        assert len(plans) + sum(c["review"] for c in calls) <= cfg["max_reviews"]
+        assert len(reviews) <= cfg["max_reviews"]
         assert len(calls) <= cfg["max_calls"] and len(trace["events"]) <= cfg["max_steps"]
         rows.append(dict(group=group, case=case, seed=trace["seed"], **stats(trace, reference),
-                         plans=len(plans), valid_plans=sum("active" in p for p in plans),
-                         reviewed_plans=sum(bool(p.get("review")) for p in plans),
-                         exhausted_after=plans[-1]["after"] if plans and len(plans)==cfg["max_reviews"] else "",
-                         assigned=len(tasks), attempted_tasks=sum(bool(t["attempts"]) for t in tasks),
-                         delivered=sum(bool(t["delivery"]) for t in tasks),
-                         verified=sum(t["status"] == "verified" for t in tasks),
-                         withdrawn=sum(len(t["withdrawn"]) for t in tasks),
-                         **{key:sum(row[0] == key for p in plans for row in p.get("review", {}).values())
-                            for key in ("accept", "test", "revise")},
-                         reused=sum(bool(t["delivery"]) and not t["attempts"] for t in tasks),
-                         deviations=sum("deviation" in d for d in trace["decisions"]),
-                         leader_tokens=sum(c["input"] + c["output"] for c in leaders),
+                         shared_calls=sum(bool(c.get("shared")) for c in calls),
+                         shared_seconds=sum(c["seconds"] for c in calls if c.get("shared")),
+                         reviews=len(reviews), valid_reviews=sum("error" not in c for c in reviews),
+                         review_tokens=sum(c["input"] + c["output"] for c in reviews),
+                         cross_disagreements=sum(d["review"] and d["trigger"] == "cross_disagreement"
+                                                 for d in trace["decisions"]),
                          retries=sum(c.get("retries", 0) for c in calls)))
     with (folder / "team.csv").open("w") as f:
         writer = csv.DictWriter(f, fieldnames=rows[0])
@@ -90,6 +104,7 @@ def main():
     if plan["config"]["leader_version"] != VERSION:
         raise ValueError("Plan belongs to another branch")
     if args.stage == "score":
+        check_openings(folder, [(c,s) for g,c,s in plan["jobs"] if g=="mixed"])
         score(plan, folder)
         rows = team_scores(folder)
         wins = {g: sum(row["won"] for row in rows if row["group"] == g) for g in plan["arms"]}

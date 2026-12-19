@@ -23,9 +23,11 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
-        self.selective = self.v5 and cfg.get("leader_version") == "v5.5"
+        self.paired_review = self.v5 and cfg.get("leader_version") == "v5.6"
+        self.opening = policies.get("opening")
+        self.selective = self.paired_review or (self.v5 and cfg.get("leader_version") == "v5.5")
         self.numbered = self.selective or (self.v5 and cfg.get("leader_version") == "v5.4")
-        self.leader = Leader() if self.v5 and group in LEADERS else None
+        self.leader = Leader() if self.v5 and not self.paired_review and group in LEADERS else None
         self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
 
     def events_in_view(self):
@@ -52,12 +54,15 @@ class Episode(AutonomousEpisode):
 
     def call(self, role, *, advice=""):
         if self.numbered:
-            view, moves = numbered.view(self, role)
+            view, self.moves = numbered.view(self, role, advice)
         elif self.cfg.get("variant") == "frontier":
             view = frontier.view(self, role, self.moves, advice)
         else:
             view = actor_view(self, role, advice)
-        result = self.actor.generate(view.messages, self.cfg["max_output"])
+        actor = self.opening if self.opening and not self.reviewed else self.actor
+        result = actor.generate(view.messages, self.cfg["max_output"])
+        if actor is self.opening:
+            result["shared"] = True
         result.update(role=role, review=False, retrieved=view.refs, candidates=view.candidates,
                       tasks=[dict(asdict(t), inputs=list(t.inputs), outputs=list(t.outputs)) for t in view.tasks], bonus=self.bonus)
         if self.leader:
@@ -67,7 +72,7 @@ class Episode(AutonomousEpisode):
         self.calls.append(result)
         try:
             if self.numbered:
-                action = numbered.decode(result["raw"], moves, accept_digits=self.selective)
+                action = numbered.decode(result["raw"], self.moves, accept_digits=self.selective)
             elif self.cfg.get("variant") == "frontier":
                 action = frontier.decode(self, role, result["raw"])
             else:
@@ -84,9 +89,16 @@ class Episode(AutonomousEpisode):
         return action
 
     def review(self, proposal, d):
-        if self.v5 and self.group != "expert":
+        if self.paired_review:
+            if self.group == "independent":
+                return proposal
+            challenge = numbered.challenge(self, proposal, d)
+            if not challenge:
+                return proposal
+            q, messages = challenge
+        elif self.v5 and self.group != "expert":
             return proposal
-        if self.cfg.get("variant") == "frontier":
+        elif self.cfg.get("variant") == "frontier":
             focus = frontier.review_view(self, proposal, d)
             if not focus:
                 return proposal
@@ -109,22 +121,30 @@ class Episode(AutonomousEpisode):
             return proposal
         self.reviewed.append(q.key)
         team = q.reason in ("cycle", "bottleneck")
-        messages = focus.messages if focus else review_view(self, q.node, q.refs, team)
+        if not self.paired_review:
+            messages = focus.messages if focus else review_view(self, q.node, q.refs, team)
         result = self.expert.generate(messages, self.cfg["max_output"])
         result.update(role="expert", review=True, retrieved=q.refs)
         self.calls.append(result)
         d.update(review=True, expert_call=len(self.calls), team_review=team)
         try:
-            action, basis = recommendation(result["raw"], self, d["role"], q)
+            if self.paired_review:
+                move, basis = numbered.advice_choice(result["raw"], self.moves, d["review_choices"])
+                action = asdict(move)
+            else:
+                action, basis = recommendation(result["raw"], self, d["role"], q)
         except ValueError as exc:
             result["error"] = str(exc)[:160]
+            if self.paired_review:
+                d["final_call"] = d["actor_call"]
+                return proposal
             advice = "Invalid review. Decide independently."
         else:
             result.update(action=action, basis=basis)
             if team:
                 d["proposer"], d["role"] = d["role"], action["target_agent"]
                 self.waiting.discard(d["role"])
-            advice = "Independent advice (verify and choose your own action): " + encode(action) + " " + basis
+            advice = basis if self.paired_review else "Independent advice (verify and choose your own action): " + encode(action) + " " + basis
         final = self.call(d["role"], advice=advice)
         d.update(final_call=len(self.calls), retrieved=self.calls[-1]["retrieved"])
         return final

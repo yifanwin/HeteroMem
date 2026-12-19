@@ -5,6 +5,7 @@ from queue import Empty, Queue
 from threading import Semaphore
 from time import sleep
 
+from heteromem.audit import ReplayPolicy
 from heteromem.environment import Room
 from heteromem.evaluation import evaluate, handoffs
 from heteromem.model import ChatPolicy, VllmPolicy
@@ -50,6 +51,10 @@ class ReviewPolicy(ChatPolicy):
 
 def run(group, case, seed, path, zones, cfg, policies):
     room = Room(case, zones[case], f"{group}-{seed}")
+    if cfg.get("leader_version") == "v5.6" and group in ("small", "mixed"):
+        source = path.parents[3] / "independent" / case / str(seed) / "trace.json"
+        calls = json.loads(source.read_text())["calls"]
+        policies = dict(policies, opening=ReplayPolicy(iter(calls), cfg["small"], cfg["context"]))
     trace = Episode(room, cfg, group, policies, seed).trace(case, group, seed)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".partial")
@@ -83,12 +88,16 @@ def run_batch(plan, folder, stage, shard, utilization):
     if local:
         policies["small"] = LocalQueue()
         model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
+    waves = [jobs]
+    if local and cfg.get("leader_version") == "v5.6":
+        waves = [[j for j in jobs if j[0] == "independent"], [j for j in jobs if j[0] != "independent"]]
     with ThreadPoolExecutor(workers) as pool:
-        runs = [pool.submit(run, *job, plan["zones"], cfg, policies) for job in jobs]
-        if local:
-            policies["small"].serve(model, runs, cfg["max_output"])
-        for job in runs:
-            job.result()
+        for wave in waves:
+            runs = [pool.submit(run, *job, plan["zones"], cfg, policies) for job in wave]
+            if local:
+                policies["small"].serve(model, runs, cfg["max_output"])
+            for job in runs:
+                job.result()
 
 
 def score(plan, folder):
