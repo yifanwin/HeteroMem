@@ -92,7 +92,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("stage", choices=["freeze", "local", "large", "rules", "score"])
     parser.add_argument("--shard", nargs=2, type=int, default=(0, 1), metavar=("INDEX","COUNT"))
-    parser.add_argument("--version", choices=(3, 4, 5), type=int, default=VERSION)
+    parser.set_defaults(version=5)
     parser.add_argument("--gpu-memory-utilization", type=float, default=.68)
     args = parser.parse_args()
     folder = BASE / f"v4b-frontier-v{args.version}"
