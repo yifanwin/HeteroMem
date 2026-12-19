@@ -47,7 +47,7 @@ export PYTHONDONTWRITEBYTECODE=1 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2
 
 ## 运行模型
 
-默认配置见 [experiment.yaml](configs/experiment.yaml)。已有报告、回放和成绩仍对应旧模型。[新模型接入验证](reports/delivery/模型接入.md) 记录单关测试。
+默认配置见 [experiment.yaml](configs/experiment.yaml)。当前模型的成绩见 [Qwen4 与 DeepSeek 正式复测](reports/delivery/新模型复测.md)，[接入验证](reports/delivery/模型接入.md) 记录单关测试。第二版 PDF、PPT 和离线回放保留原 Qwen2.5 结果。
 
 - 小模型使用 [Qwen4-35B-A3B-FP8](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B-FP8)，权重放在 `.models/Qwen4-35B-A3B-FP8/`，约 56.1 GiB，包含 `tokenizer-compat/`。下载前执行 `proxy_off`，或在下载子进程中执行 `unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY`。使用 [vLLM nightly](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B) 进程内推理，无需另启服务。加载本地模型及原生分词器，关闭思考，通过 `logprob_token_ids` 获取所有候选字母的首 token 对数概率，在候选内归一化。
 - 大模型使用 `https://newapi.x-era.com/v1` 的 `deepseek-flash`。从 `DEEPSEEK_API_KEY` 或本地 `.models/.deepseek-key` 读取密钥。仅 `--groups large` 时无需本地权重。一次请求取一个 token，关闭思考，按首 token 的前 20 项中有效字母的概率重新归一化。未返回的字母按零处理并记入 `missing_labels`，全部缺失时停止。轨迹记录实际返回的模型名、原始输出和用量。API 用时不计入 GPU 秒数，配置中的价格仍为假设值。
