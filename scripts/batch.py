@@ -1,4 +1,4 @@
-"""Single-version mixed batch. One local model serves independent rooms."""
+"""Run local Qwen rooms and remote Flash rooms in separate batches."""
 from concurrent.futures import Future, ThreadPoolExecutor
 import json
 from queue import Empty, Queue
@@ -58,7 +58,7 @@ def run(group, case, seed, path, zones, cfg, policies):
     print(group, case, seed, trace["stop"], len(trace["calls"]), flush=True)
 
 
-def run_batch(plan, folder, shard, utilization):
+def run_batch(plan, folder, stage, shard, utilization):
     cfg = plan["config"]
     jobs = []
     index, count = shard
@@ -67,7 +67,7 @@ def run_batch(plan, folder, shard, utilization):
     pairs = list(dict.fromkeys((c,s) for _,c,s in plan["jobs"]))
     selected = set(pairs[index::count])
     for group, case, seed in plan["jobs"]:
-        if (case,seed) not in selected:
+        if (group == "large") != (stage == "large") or (case,seed) not in selected:
             continue
         path = folder / group / case / str(seed) / "trace.json"
         if path.exists():
@@ -76,13 +76,17 @@ def run_batch(plan, folder, shard, utilization):
             jobs.append((group,case,seed,path))
     if not jobs:
         return
-    workers = len(jobs)
-    policies = {"large": ReviewPolicy(cfg["large"], cfg["large_base_url"], cfg["context"]),
-                "small": LocalQueue()}
-    model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
+    local = stage == "local"
+    workers = min(len(jobs), 36 if local else 18)
+    remote = ReviewPolicy if local else ChatPolicy
+    policies = {"large": remote(cfg["large"], cfg["large_base_url"], cfg["context"])}
+    if local:
+        policies["small"] = LocalQueue()
+        model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
     with ThreadPoolExecutor(workers) as pool:
         runs = [pool.submit(run, *job, plan["zones"], cfg, policies) for job in jobs]
-        policies["small"].serve(model, runs, cfg["max_output"])
+        if local:
+            policies["small"].serve(model, runs, cfg["max_output"])
         for job in runs:
             job.result()
 

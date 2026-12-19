@@ -1,7 +1,9 @@
 """Model-free checks for the five V5 policies and team memory."""
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -13,6 +15,8 @@ from heteromem.v4.context import actor_view
 from heteromem.v4.episode import Episode
 from heteromem.v5 import GROUPS
 from heteromem.assignments import Task, assignments
+from scripts.batch import run_batch
+from scripts.v5 import freeze
 
 
 CASE = "420a410f"
@@ -37,6 +41,25 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_paired_model_batches(self):
+        with TemporaryDirectory() as tmp, patch("scripts.batch.run") as run, \
+                patch("scripts.batch.VllmPolicy") as local, patch("scripts.batch.ChatPolicy"), \
+                patch("scripts.batch.ReviewPolicy"):
+            folder = Path(tmp)
+            freeze(folder)
+            plan = json.loads((folder / "plan.json").read_text())
+            pairs = {(case, seed) for group, case, seed in plan["jobs"]}
+            self.assertEqual((len(pairs), len(plan["jobs"])), (36, 144))
+            run_batch(plan, folder, "large", (0, 36), .72)
+            local.assert_not_called()
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], "large")
+            run_batch(plan, folder, "local", (0, 36), .72)
+            local.assert_called_once()
+            self.assertCountEqual([c.args[0] for c in run.call_args_list],
+                                  ["large", "small", "mixed", "independent"])
+            self.assertEqual(len({c.args[1:3] for c in run.call_args_list}), 1)
+
     def test_routing(self):
         for group in GROUPS:
             ep = episode(group)

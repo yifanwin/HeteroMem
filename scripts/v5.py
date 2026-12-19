@@ -16,7 +16,8 @@ def freeze(folder):
     cfg = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
     cfg.update(profile="v4", suite="v4b", variant="v5", leader_version=VERSION)
     zones = json.loads((ROOT / "cases/v4b.json").read_text())
-    arms = dict(mixed="Flash leads Qwen", independent="Qwen without a leader")
+    arms = dict(large="Flash leads Flash", small="Qwen leads Qwen",
+                mixed="Flash leads Qwen", independent="Qwen without a leader")
     jobs = [(group, c, s) for s in range(3) for c in zones for group in arms]
     plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Native wins and complete handoff wins",
                 arms=arms)
@@ -38,8 +39,10 @@ def team_scores(folder):
         leaders = [c for c in calls if c["role"] == "leader"]
         cfg = trace["config"]
         assert len(leaders) == len(plans)
-        if group == "independent":
-            assert not leaders and all(c["model"] == cfg["small"] for c in calls)
+        assert group != "independent" or not leaders
+        for call in calls:
+            flash = group == "large" or (group == "mixed" and call["role"] == "leader")
+            assert call["model"] == cfg["large" if flash else "small"]
         assert len(plans) + sum(c["review"] for c in calls) <= cfg["max_reviews"]
         assert len(calls) <= cfg["max_calls"] and len(trace["events"]) <= cfg["max_steps"]
         rows.append(dict(group=group, case=case, seed=trace["seed"], **stats(trace, reference),
@@ -64,7 +67,7 @@ def team_scores(folder):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=("freeze", "local", "score"))
+    parser.add_argument("stage", choices=("freeze", "local", "large", "score"))
     parser.add_argument("--shard", nargs=2, type=int, default=(0, 1), metavar=("INDEX", "COUNT"))
     parser.add_argument("--gpu-memory-utilization", type=float, default=.72)
     args = parser.parse_args()
@@ -79,7 +82,7 @@ def main():
         score(plan, folder)
         team_scores(folder)
     else:
-        run_batch(plan, folder, args.shard, args.gpu_memory_utilization)
+        run_batch(plan, folder, args.stage, args.shard, args.gpu_memory_utilization)
 
 
 if __name__ == "__main__":
