@@ -83,7 +83,7 @@ def late_targets(book: Notebook, done: set[str], event) -> dict[str, list[str]]:
     return targets
 
 
-def options_for(book: Notebook, node, ports, cfg, refresh=()):
+def options_for(book: Notebook, node, ports, cfg, refresh=(), *, visible=None):
     narrative = book.interfaces[node].get("narrative", "")
     clue = re.split(r"\bfrom\b", narrative, maxsplit=1, flags=re.I)
     related = keywords(clue[-1].split(" to ")[0]) if len(clue) == 2 else set()
@@ -101,6 +101,8 @@ def options_for(book: Notebook, node, ports, cfg, refresh=()):
         scored = []
         matched = False
         for r, f in book.facts.items():
+            if visible is not None and r not in visible:
+                continue
             if f.node == node or book.blocked(node, key, r) or not compatible(port["type"], f):
                 continue
             if fixed and r != fixed:

@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("--v3", action="store_true", help="Embed V3 development runs and show every decision")
 parser.add_argument("--v31", action="store_true", help="Embed paired V3 and V3.1 pilot decisions")
+parser.add_argument("--v32", action="store_true", help="Embed V3.1-C and V3.2 paired decisions")
 args = parser.parse_args()
 destination = ROOT / "reports/delivery/v2/Replay.html"
 samples = [
@@ -24,15 +25,21 @@ if args.v3:
     destination = ROOT / "outputs/qwen4-deepseek/v3-dev/Replay.html"
     samples = [(f"V3 开发关 · {group}", f"qwen4-deepseek/v3-dev/{group}/091c541b/0", 1)
                for group in ("mixed", "large")]
-if args.v31:
-    destination = ROOT / "outputs/qwen4-deepseek/v3.1/Replay.html"
-    with destination.with_name("pilot_episodes.csv").open() as file:
+if args.v31 or args.v32:
+    version = "v3.2" if args.v32 else "v3.1"
+    destination = ROOT / f"outputs/qwen4-deepseek/{version}/Replay.html"
+    table = destination.with_name("paired_episodes.csv")
+    if not args.v32 or not table.exists():
+        table = destination.with_name("pilot_episodes.csv")
+    with table.open() as file:
         rows = list(csv.DictReader(file))
     samples = []
-    for row in sorted(rows, key=lambda r: r["case"]):
+    for row in sorted(rows, key=lambda r: (r["case"], r["seed"])):
         case, seed, v = row["case"], row["seed"], row["variant"]
         label = "V3" if v == "v3" else "V3.1-" + v.upper()
         folder = "v3" if v == "v3" else "v3.1/" + v
+        if v == "v32":
+            label, folder = "V3.2", "v3.2"
         samples.append((f"{case} · 排列 {seed} · {label}", f"qwen4-deepseek/{folder}/mixed/{case}/{seed}", 1))
 records = [dict(name=name, start=start, row=json.loads((ROOT / "outputs" / p / "trace.json").read_text()))
            for name, p, start in samples]
@@ -58,6 +65,7 @@ pre{font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:any
 <div class="bar row" style="margin-top:15px"><button id="prev">上一步</button><input class="grow" type="range" id="range" min="1"><button id="next">下一步</button><span id="count"></span></div>
 <div class="grid"><nav id="events"></nav><article>
 <h1 id="title"></h1><div id="legend"></div><div id="votes"></div>
+<details hidden id="hints"><summary id="hintTitle"></summary><pre id="combos"></pre></details>
 <h2>输入引用 · 点击追溯来源</h2><div class="row" id="refs"></div><pre id="args"></pre>
 <h2>原生返回与线索</h2><pre id="output"></pre>
 <details open><summary>用途状态变化</summary><pre id="changes"></pre></details>
@@ -96,6 +104,14 @@ function draw(j){
  put('title',e.role+' 区  /  '+action[e.op]+'  ·  '+e.node);
  put('legend','目标 '+t.goal+'   ·   '+(e.result.is_win?'原生提交成功':e.error?'显式错误':'本步无显式错误'));
  const c=d&&t.calls[d.actor_call-1],r=d&&d.review&&t.calls[d.expert_call-1];
+ const final=d&&t.calls[(d.final_call||d.actor_call)-1], hints=final&&final.candidates;
+ el('hints').hidden=!hints;
+ if(hints){
+   const choices=hints[e.node]||[];
+   const match=choices.findIndex(o=>Object.keys(o).length===Object.keys(e.refs).length&&Object.keys(o).every(k=>o[k]===e.refs[k]));
+   put('hintTitle','最终决策时的参数候选'+(match<0?'':' · 引用与本设备第 '+(match+1)+' 组相同'));
+   put('combos',hints);
+ }
  if(d&&d.turn!==undefined){
    const tag=d.team_review?'团队重规划 '+d.trigger:d.restart?'停滞恢复':d.recovery?'重新选择任务':d.cycle?'循环请求':'';
    put('votes',(tag?tag+' · ':'')+c.role+' 区 '+c.model+' 初选 '+c.raw+(r?' → '+r.model+' 复核 '+r.raw+' → '+d.role+' 区决定 '+t.calls[d.final_call-1].raw:''));

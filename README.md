@@ -51,6 +51,26 @@ find "$out" -name trace.json | wc -l
 
 每个版本输出到 `$out/{a,b,c,d}/mixed/关卡/排列/trace.json`。脚本结束时自动评分、原生回放，再与原 V3 的混合轨迹配对。只重算配对表时在项目根目录用 `.venv/bin/python -m scripts.compare_v31 --pilot` 或 `.venv/bin/python -m scripts.compare_v31`，分别生成 `pilot_*.csv` 和 `paired_*.csv`。单独运行某个版本时给 `--profile v3 --groups mixed` 添加 `--variant a`、`b`、`c` 或 `d`。诊断配对表生成后用 `.venv/bin/python scripts/replay.py --v31` 生成含原版对照的 `$out/Replay.html`。
 
+### V3.2 候选参数对照
+
+[实验记录](reports/delivery/v3.2/实验记录.md)与 V3.1-C 的同关卡、同排列混合组配对。V3.2 为区域模型增加可选的工具、物品和目标提交参数，保留自主选任务和输入。下方的 `mode=v32` 运行全量，若只跑三个诊断案例则改为 `pilot32`。同配置的完整轨迹会跳过。根据实时负载指定一张或多张卡，每张卡承担不同的局。并行度改变时可以在旧进程退出后重新启动。
+
+```bash
+nvidia-smi
+free -h
+mode=v32
+systemd-run --user --collect --unit="heteromem-$mode" --working-directory="$PWD" \
+  --setenv=NO_PROXY=newapi.x-era.com --setenv=no_proxy=newapi.x-era.com \
+  --setenv=LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" /bin/bash scripts/run_v3.sh "$mode" 6 2 3 0
+out=outputs/qwen4-deepseek/v3.2
+tail -n 3 "$out"/logs/*.log
+find "$out" -name trace.json | wc -l
+```
+
+单次运行入口为 `python -m heteromem.runner --profile v3 --variant v32 --groups mixed --gpu-memory-utilization 0.68`。批量脚本会评分、回放并生成配对 CSV，要求本地已有 V3.1-C 对应轨迹及离线参考。重算时运行 `.venv/bin/python -m scripts.compare_v31 --v32`，仅诊断集加 `--pilot`。用 `.venv/bin/python scripts/replay.py --v32` 生成 `$out/Replay.html`。展开“最终决策时的参数候选”查看候选与实际引用。
+
+单步对照另存于 `$out/probe`。先运行 `.venv/bin/python -m scripts.probe_v32`，从 C 版轨迹固定每局首个符合条件的多选现场。再用 `nvidia-smi` 确认空闲卡，运行 `CUDA_VISIBLE_DEVICES=6 .venv/bin/python -m scripts.probe_v32 --run`（替换卡号）。这两条命令分别重建现场表和模型输出，均会覆盖对应的单步文件。
+
 ## 直接查看第二版交付数据
 
 解压第二版交付包，在浏览器打开 `reports/delivery/v2/Replay.html`。无需服务。用左右键切换事件，点输入引用追溯来源。下拉列表包含开发演示、两组前后对照和预算失败案例，也可导入任意一局 `trace.json`。第 1–10 页为主讲，第 11–12 页为补充，讲稿在 PPT 备注区。提交前在报告 TeX 末尾和 PPT 封面补真实署名、班级与分工。

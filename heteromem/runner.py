@@ -145,8 +145,10 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3"), default="main")
-    parser.add_argument("--variant", choices=("a", "b", "c", "d"),
-                        help="V3.1 ablation: scheduling, port hints, both, both plus team review")
+    parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32"),
+                        help="V3.1 a/b/c/d or V3.2 with optional ranked argument combinations")
+    parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX","COUNT"),
+                        help="Run a zero-based slice of the fixed job list")
     parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--config", type=Path)
@@ -155,6 +157,8 @@ def main():
     autonomous = args.profile == "v3"
     if args.variant and not autonomous:
         parser.error("--variant requires --profile v3")
+    if args.shard and not 0 <= args.shard[0] < args.shard[1]:
+        parser.error("--shard needs 0 <= INDEX < COUNT")
     if args.paired and (not args.cases or len(args.cases) != len(args.seeds)):
         parser.error("--paired needs one seed per case")
     config = args.config or ROOT / "configs" / ("v3.yaml" if autonomous else "experiment.yaml")
@@ -163,6 +167,8 @@ def main():
         cfg["profile"] = "v3"
         if args.variant:
             cfg["variant"] = args.variant
+        if args.variant == "v32":
+            cfg["answer_hint"] = True
     elif args.profile != "main":
         cfg.update(refresh=True, grounded=args.profile in ("grounded", "v2"))
     if args.profile == "v2":
@@ -172,13 +178,18 @@ def main():
     if cfg.get("large_base_url"):
         base /= "qwen4-deepseek"
     name = Path("v3.1") / args.variant if args.variant else Path(args.profile)
+    if args.variant == "v32":
+        name = Path("v3.2")
     folder = args.out or (base / "transfer" if transfer else base) / name
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())
     cases = list(zones) if transfer else args.cases or list(zones)[1:]
     jobs = []
     for i, seed in enumerate(args.seeds):
-        for case in ([cases[i]] if args.paired else cases):
+        for j, case in enumerate([cases[i]] if args.paired else cases):
+            index = i if args.paired else i * len(cases) + j
+            if args.shard and index % args.shard[1] != args.shard[0]:
+                continue
             for group in args.groups:
                 path = folder / group / case / str(seed) / "trace.json"
                 if path.exists():

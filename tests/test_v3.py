@@ -13,10 +13,11 @@ from heteromem.memory import Notebook
 from heteromem.model import ChatPolicy
 from heteromem.reference import DEV
 from heteromem.setup_bench import ROOT
-from heteromem.v3.context import view
+from heteromem.v3.context import answer_candidate, candidate_hints, view
 from heteromem.v3.episode import Episode
 from heteromem.v3.protocol import Action, check, port_options
 from heteromem.v3.recovery import cycle, parse_plan
+from scripts.compare_v31 import candidate_counts
 
 
 CONFIG = dict(yaml.safe_load((ROOT / "configs/v3.yaml").read_text()), profile="v3")
@@ -156,6 +157,76 @@ class Autonomous(unittest.TestCase):
         prompt, _ = view(self.room, book, "A", 0, dict(CONFIG, variant="b"), False, (10,10,0))
         self.assertIn("zlib_deflate.a missing: x.v", prompt)
         self.assertNotIn('"action":"tool_call"', prompt)
+
+    def test_candidate_scope_and_terminal_modes(self):
+        book = Notebook(["5", "7", "9"])
+        node = "terminal_1"
+        book.interfaces[node] = {"inputs": [dict(name="slot_a", type="Big_Int", init_value="5"),
+                                            dict(name="slot_b", type="Big_Int")]}
+        book.interfaces["elsewhere"] = book.interfaces[node]
+        book.reject(node, "slot_b", "P0")
+        # P2 exists in the notebook but was omitted from this model context.
+        hints = candidate_hints(book, [node], ["P0","P1"], CONFIG, 0)
+        self.assertEqual(hints, {node: [dict(slot_a="P0",slot_b="P1"),
+                                        dict(slot_a="P0"),dict(slot_b="P1")]})
+        book.record("A", node, "tool_call", {"slot_b":"P1"}, {"slot_b":"7"}, {"error":"try again"})
+        hints = candidate_hints(book, [node], ["P0","P1"], CONFIG, 0)
+        self.assertNotIn({"slot_b":"P1"}, hints[node])
+
+    def test_candidates_restrict_sources_and_preserve_feedback(self):
+        book = Notebook(["1","2"])
+        node = "tool"
+        book.interfaces[node] = {"inputs": [dict(name="a", type="Big_Int", upstream_from="x.v"),
+                                            dict(name="b", type="Big_Int")]}
+        book.record("B", "x", "investigate", {}, {}, {"content":{"v":"1"}})
+        book.reject(node, "b", "E1.v")
+        self.assertEqual(candidate_hints(book, [node], list(book.facts), CONFIG, 0),
+                         {node:[{"a":"E1.v","b":"P1"}]})
+        self.assertFalse(candidate_hints(book, [node], ["P0","P1"], CONFIG, 0))
+
+    def test_candidates_are_optional_and_recomputed_in_audit(self):
+        commands = [dict(action="investigate", node_id="zlib_deflate"),
+                    dict(action="wait"), dict(action="investigate", node_id="item_8_fcf6")]
+        ep = Episode(self.room, dict(CONFIG, variant="v32", max_calls=3), "small",
+                     {"small": Script("small", commands)}, 1)
+        trace = ep.trace(DEV,"small",1)
+        self.assertTrue(trace["calls"][-1]["candidates"]["zlib_deflate"])
+        self.assertEqual(trace["events"][-1]["node"], "item_8_fcf6")
+        verify(json.loads(json.dumps(trace)), ZONE)
+        trace["calls"][-1]["candidates"].clear()
+        with self.assertRaises(AssertionError):
+            verify(trace, ZONE)
+
+    def test_candidate_scoring_distinguishes_legal_shown_and_selected(self):
+        commands = [dict(action="investigate", node_id="zlib_deflate"), dict(action="wait"),
+                    dict(action="tool_call", node_id="zlib_deflate", arguments={"text":"P1"})]
+        ep = Episode(self.room, dict(CONFIG, variant="v32", max_calls=3), "small",
+                     {"small":Script("small", commands)}, 0)
+        trace = ep.trace(DEV,"small",0)
+        reference = {"actions":trace["events"]}
+        counts = candidate_counts(trace, reference)
+        self.assertEqual((counts["matched"], counts["matched_first"], counts["matched_reference"]), (1,0,1))
+        self.assertEqual((counts["reference_shown"],counts["reference_shown_executed"]), (1,1))
+        trace["calls"][-1]["candidates"]["zlib_deflate"] = [{"text":"P0"}]
+        counts = candidate_counts(trace, reference)
+        self.assertEqual((counts["legal_reference"], counts["offered_reference"], counts["other_reference"]),
+                         (1,0,1))
+
+    def test_answer_hint_stays_local_and_optional(self):
+        goal = self.room.goal
+        self.room.visible["A"][goal] = {"type":"Item"}
+        policy = Script("small", [dict(action="wait")]*2)
+        ep = Episode(self.room, dict(CONFIG, variant="v32", answer_hint=True), "small",
+                     {"small":policy}, 0)
+        b = ep.book
+        b.record("A",goal,"investigate",{}, {}, {"content":{"content":"value"}})
+        self.assertIsNone(answer_candidate(b,goal,[]))
+        self.assertEqual(ep.call("A").action, "wait")
+        self.assertEqual(ep.calls[-1]["candidates"][goal], [{"answer":"E1.content"}])
+        self.assertIn('"answer":"E1.content"', ep.calls[-1]["prompt"])
+        b.record("A",goal,"submit_answer", {"answer":"E1.content"}, {"answer":"value"}, {"is_win":False})
+        ep.call("A")
+        self.assertNotIn("candidates", ep.calls[-1])
 
     def test_pending_request_keeps_independent_work_and_finds_cycle(self):
         ep = Episode(self.room, dict(CONFIG, variant="a"), "small", {"small": None}, 0)

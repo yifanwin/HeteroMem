@@ -2,7 +2,7 @@
 import json
 import random
 
-from ..agents import compatible
+from ..agents import compatible, options_for
 from ..memory import Notebook
 from .protocol import input_modes, port_options
 
@@ -88,6 +88,62 @@ def operations(node, info, public, book, allowed, by_port=False):
     return commands
 
 
+def candidate_hints(book, local, refs, cfg, seed):
+    """V2 ranks untried inputs inside a device. No task selection or forced choice."""
+    nodes = list(local)
+    random.Random(seed).shuffle(nodes)
+    visible = set(refs)
+    pools = []
+    for node in nodes:
+        info = book.interfaces.get(node, {})
+        ports = info.get("inputs") or info.get("required_inputs")
+        if not ports:
+            continue
+        by_name = {p["name"]: p for p in ports}
+        for mode in input_modes(node, by_name):
+            options, _ = options_for(book, node, [by_name[k] for k in mode],
+                                     dict(recent=cfg["recent"], grounded=True, options=8),
+                                     visible=visible)
+            if options:
+                pools.append((node, options))
+    # Give each input mode a chance before adding second and third choices.
+    shown = {}
+    for rank in range(3):
+        for node, options in pools:
+            if rank >= len(options):
+                continue
+            row = options[rank]
+            if any(book.expand(node, row) == book.expand(node, old) for old in shown.get(node, [])):
+                continue
+            updated = {**shown, node: [*shown.get(node, []), row]}
+            if len(json.dumps(updated, separators=(",", ":"))) <= 800:
+                shown = updated
+    return shown
+
+
+def suggest_arguments(prompt, candidates):
+    if not candidates:
+        return prompt
+    return prompt + ("\nOptional untried arguments by device, best matches first. "
+                     "Use a suggested combination if it fits the clues, or choose other allowed IDs. "
+                     "Choose your own action and device. Return the usual action JSON.\n"
+                     + json.dumps(candidates, separators=(",", ":")))
+
+
+def answer_candidate(book, goal, refs):
+    """Latest visible string from the goal that the team has not submitted."""
+    tried = {e["args"]["answer"] for e in book.events if e["op"] == "submit_answer"}
+    for event in reversed(book.events):
+        if event["node"] != goal or event["error"]:
+            continue
+        for ref in event["published"]:
+            value = book.facts[ref].value
+            if (ref in refs and isinstance(value, str) and value not in tried
+                    and not book.blocked(goal, "answer", ref)):
+                return ref
+    return None
+
+
 def view(room, book: Notebook, role, seed, cfg, recent, remaining, *, inbox=(), correction="",
          expert=False, focus="", advice="", can_review=True, recovery=""):
     rng = random.Random(seed)
@@ -95,7 +151,7 @@ def view(room, book: Notebook, role, seed, cfg, recent, remaining, *, inbox=(), 
     local = list(room.visible[role])
     rng.shuffle(local)
     header = [RULES, f"You control station {role}. Goal device ID: {room.goal}. Remaining actions/calls/reviews: {remaining}."]
-    by_port = cfg.get("variant") in ("b", "c", "d")
+    by_port = cfg.get("variant") in ("b", "c", "d", "v32")
     if by_port:
         header.append("Each input has its own allowed IDs. Keep filled IDs. A missing input blocks that mode; "
                       "obtain its source first. Allowed does not mean correct.")
@@ -176,7 +232,7 @@ def memory_section(header, actions, book, role, local, initial, allowed, events,
         if len(line)+1 <= space - 650:
             refs.append((ref,line))
             space -= len(line)+1
-    if cfg.get("variant") in ("b", "c", "d"):
+    if cfg.get("variant") in ("b", "c", "d", "v32"):
         # Reserve space for signatures built from exactly the displayed references.
         while True:
             ids = [r for r, _ in refs]
@@ -193,7 +249,7 @@ def memory_section(header, actions, book, role, local, initial, allowed, events,
     kinds = sorted({p["type"] for n in local for p in (book.interfaces.get(n, {}).get("inputs")
                                                      or book.interfaces.get(n, {}).get("required_inputs", []))})
     shown = [r for r, _ in refs]
-    if cfg.get("variant") in ("b", "c", "d"):
+    if cfg.get("variant") in ("b", "c", "d", "v32"):
         kinds = []
     for kind in kinds:
         valid = [r for r, _ in refs if compatible(kind, book.facts[r]) and not book.withdrawn(r)]
