@@ -1,6 +1,6 @@
-# HeteroMem · V5.1
+# HeteroMem · V5.2-A
 
-本分支固定 Flash 队长、Qwen4 队员和 V4B 题单，启用预算预留和任务优先。版本由 Git 分支决定。环境配置和三组实验见 main 分支的交接文档。
+本分支固定 Flash 队长、Qwen4 队员和 V4B 题单，启用结构化分工和执行反馈，每次有效规划整体替换分工。版本由 Git 分支决定。环境配置和三组实验见 main 分支的交接文档。
 
 在仓库根目录激活环境并准备权重、题库、密钥和空闲 GPU。已有清单跳过 freeze，重复运行 local 跳过已完成局。
 
@@ -8,7 +8,7 @@
 python -m heteromem.reference --v4b
 python -m scripts.v5 freeze
 CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m scripts.v5 local
-python -m heteromem.audit outputs/qwen4-deepseek/v5.1
+python -m heteromem.audit outputs/qwen4-deepseek/v5.2-a
 python -m scripts.v5 score
-python scripts/replay.py --v4 outputs/qwen4-deepseek/v5.1
+python scripts/replay.py --v4 outputs/qwen4-deepseek/v5.2-a
 ```

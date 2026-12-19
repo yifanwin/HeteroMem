@@ -29,6 +29,7 @@ class View:
     tasks: list[Task]
     candidates: dict
     inbox: list[str] | None = None
+    assignment_ready: bool = False
 
 
 def encode(data):
@@ -87,6 +88,12 @@ def task_menu(ep, role, nodes, refs, public, focus=None):
     ready = {(t.node, frozenset(t.inputs)) for t in tasks if t.state in ("READY","ACTIVE","REVIEW")}
     candidates = {n:[a for a in rows if (n, frozenset(a)) in ready] for n, rows in candidates.items()}
     candidates = {n:v for n,v in candidates.items() if v}
+    if focus and focus.must and focus.matches(focus.must) and (focus.node, frozenset(focus.inputs)) in ready:
+        allowed = port_options(focus.node, book.interfaces[focus.node], book, refs)
+        if all(r in allowed[k] for k, r in focus.must.items()):
+            rows = candidates.setdefault(focus.node, [])
+            if focus.must not in rows:
+                rows.insert(0, focus.must)
     lines = ["Local tasks (state, last event, operation, inputs -> outputs):"]
     menu = []
     if room.goal in nodes:
@@ -141,7 +148,7 @@ def task_menu(ep, role, nodes, refs, public, focus=None):
                 if "answer" in args:
                     continue
                 line = encode(dict(action=op, node_id=n, arguments=args))
-                assigned = focus and (n, op) == (focus.node, focus.op)
+                assigned = focus and (n, op) == (focus.node, focus.op) and focus.matches(args)
                 target = priority if assigned or (n, frozenset(args)) in requested else menu
                 target.append(line)
         if not candidates:
@@ -149,15 +156,18 @@ def task_menu(ep, role, nodes, refs, public, focus=None):
     menu[after_submit:after_submit] = priority
     menu.insert(0, "Choose ONE JSON move. After supported submission, serve PENDING requests first."
                 if priority else "Choose ONE action JSON. Prioritize supported submission and NEW investigations.")
+    available = False
     if focus:
-        available = priority or any(t.node == focus.node and t.op == focus.op
-                                    and t.state not in ("BLOCKED", "DONE") for t in tasks)
-        if focus.op == "submit_answer":
+        available = bool(priority) or any(t.node == focus.node and t.op == focus.op
+                                    and list(t.inputs) == focus.inputs and t.state not in ("BLOCKED", "DONE") for t in tasks)
+        if any(r not in refs or book.blocked(focus.node, k, r) for k, r in focus.must.items()):
+            available = False
+        elif focus.op == "submit_answer":
             available = after_submit > 0
         instruction = ("Prioritize this assignment after any supported submission." if available
                        else "No ready assignment here. Request missing evidence or advance another task.")
         menu[0] = f"Assignment: {focus.op} {focus.node}. {instruction} If switching, include a short reason in the action JSON."
-    return tasks, needs, candidates, lines, menu
+    return tasks, needs, candidates, lines, menu, available
 
 
 def actor_view(ep, role, advice):
@@ -174,6 +184,8 @@ def actor_view(ep, role, advice):
     system = ACTOR.replace("{role}", role)
     v5 = cfg.get("variant") == "v5"
     focus = ep.leader.assignment(role) if v5 and ep.leader else None
+    if focus:
+        ranked.sort(key=lambda r: r not in focus.must.values())
     local_review = not v5 or ep.group == "expert"
     if not local_review:
         system = system.replace("Use expert review only for competing supported explanations. ", "")
@@ -216,7 +228,7 @@ def actor_view(ep, role, advice):
     while True:
         refs = ranked[:count]
         rng.shuffle(refs)
-        tasks, needs, candidates, local, menu = task_menu(ep, role, nodes, refs, public, focus)
+        tasks, needs, candidates, local, menu, available = task_menu(ep, role, nodes, refs, public, focus)
         incoming, inbox = ep.channel.inbox(ep, role, refs) if ep.channel else ([], None)
         lines = header + incoming + local
         space = limit - len("\n".join(lines + menu))
@@ -246,7 +258,7 @@ def actor_view(ep, role, advice):
         if len(line) < space:
             lines.append(line)
             space -= len(line)+1
-    return View(chat(system, lines + menu + footer), refs, tasks, candidates, inbox)
+    return View(chat(system, lines + menu + footer), refs, tasks, candidates, inbox, available)
 
 
 def review_view(ep, node, refs, team=False):

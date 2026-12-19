@@ -55,6 +55,8 @@ class Episode(AutonomousEpisode):
         result = self.actor.generate(view.messages, self.cfg["max_output"])
         result.update(role=role, review=False, retrieved=view.refs, candidates=view.candidates,
                       tasks=[dict(asdict(t), inputs=list(t.inputs), outputs=list(t.outputs)) for t in view.tasks], bonus=self.bonus)
+        if self.leader:
+            result["assignment_ready"] = view.assignment_ready
         if self.channel:
             result["inbox"] = view.inbox
         self.calls.append(result)
@@ -127,8 +129,6 @@ class Episode(AutonomousEpisode):
                 self.channel.send(self, role, action, d)
         pending = dict(self.requests)
         super().apply(role, action, d)
-        if self.leader:
-            self.leader.observe(self, role, action, d)
         if action and action.action == "request_expert":
             self.corrections[role] = f"Review unavailable ({d['suppressed']}). Check evidence or switch tasks."
         for key, senders in self.requests.items():
@@ -150,6 +150,8 @@ class Episode(AutonomousEpisode):
                             self.priority = r
             if event["node"] == self.room.goal and event["published"] and not event["error"]:
                 self.priority = role
+        if self.leader:
+            self.leader.observe(self, role, action, d)
         if self.channel:
             self.channel.update(self, d)
         if self.priority:

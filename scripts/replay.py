@@ -121,7 +121,7 @@ function draw(j){
  el('leader').hidden=!p;
  if(p){
    put('phase','团队调用 #'+p.call+' · 队长规划 · '+p.trigger+(leader.error?' · 计划被拒':''));
-   const lines=c.prompt[1].content.split('\\n').filter(s=>/^(Team plan|[ABC] (pending|executed|failed|withdrawn) )/.test(s));
+   const lines=c.prompt[1].content.split('\\n').filter(s=>/^(Team plan|[ABC] (pending|executed|failed|mismatch|withdrawn) )/.test(s));
    put('plan',lines.join('\\n')||leader.error);
  }
  const final=d&&t.calls[(d.final_call||d.actor_call)-1], hints=final&&final.candidates;
