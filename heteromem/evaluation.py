@@ -1,0 +1,119 @@
+"""Recompute native wins, accounting and port-level first-use scores from traces."""
+import argparse
+from collections import defaultdict
+import csv
+import json
+from pathlib import Path
+
+from .setup_bench import ROOT
+
+
+def handoffs(trace, reference):
+    ports = {(dst, key): (src, field) for src, field, dst, key in reference["cross"]}
+    expected = {(a["node"], k): v for a in reference["actions"] for k, v in a["args"].items()}
+    facts, states, scored, recovered = {}, {}, {}, set()
+    for event in trace["events"]:
+        node = event["node"]
+        for key, value in event["args"].items():
+            pair = (node, key)
+            if pair not in ports:
+                continue
+            src, field = ports[pair]
+            matches = [r for r, (s, p, v) in facts.items() if (s, p, v) == (src, field, expected[pair])]
+            selected = event["refs"][key]
+            if not matches:
+                outcome = "upstream_unavailable"
+            elif selected not in matches or value != expected[pair]:
+                outcome = "wrong_choice"
+            elif any(state in ("rejected", "review") for k, state in states.items()
+                     if k.split(".")[0] == selected.split(".")[0]):
+                outcome = "withdrawn"
+            else:
+                outcome = "correct"
+                recovered.add(pair)
+            scored.setdefault(pair, dict(event=event["id"], selected=selected, available=matches, outcome=outcome))
+        states.update(event["changes"])
+        for ref in event["published"]:
+            field = ref.split(".", 1)[1]
+            value = (event["result"].get("output_values") or event["result"].get("content"))[field]
+            facts[ref] = (node, field, value)
+    return [dict(target=f"{node}.{key}", source=f"{src}.{field}", eventual=(node, key) in recovered,
+                 **scored.get((node, key), {"outcome": "not_attempted"}))
+            for (node, key), (src, field) in ports.items()]
+
+
+def measure(trace, reference):
+    details = handoffs(trace, reference)
+    events, cfg, calls = trace["events"], trace["config"], trace["calls"]
+    row = dict(group=trace["group"], case=trace["case"], seed=trace["seed"], stop=trace["stop"],
+               won=int(any(e["op"] == "submit_answer" and e["result"].get("is_win") is True for e in events)),
+               steps=len(events), calls=len(calls), errors=sum(bool(e["error"]) for e in events),
+               correct=sum(d["outcome"] == "correct" for d in details),
+               opportunities=sum(d["outcome"] in {"correct", "wrong_choice", "withdrawn"} for d in details),
+               ports=len(details), reviews=0, changed=0, progress=0)
+    row["eventual"] = sum(d["eventual"] for d in details)
+    row["complete_win"] = int(row["won"] and row["eventual"] == row["ports"])
+    for d in trace["decisions"]:
+        if d["review"]:
+            row["reviews"] += 1
+            row["changed"] += d["choice"] != calls[d["actor_call"] - 1]["index"]
+            row["progress"] += any(e["node"] == d["node"] and not e["error"] and
+                                   e["op"] in ("tool_call", "use_item")
+                                   for e in events[d["after"]:d["after"] + 3])
+    for size in ["small", "large"]:
+        part = [c for c in calls if c["model"] == cfg[size]]
+        row[size + "_calls"] = len(part)
+        for side in ("input", "output"):
+            row[size + "_" + side] = sum(c[side] for c in part)
+        row[size + "_cost"] = sum(row[size + "_" + s] * cfg[size + "_" + s]
+                                  for s in ("input", "output")) / 1e6
+    assert len(calls) == row["small_calls"] + row["large_calls"]
+    row["tokens"] = sum(c["input"] + c["output"] for c in calls)
+    row["cost"] = row["small_cost"] + row["large_cost"]
+    row["gpu_seconds"] = sum(c["seconds"] for c in calls)
+    row["gpu_cost"] = row["gpu_seconds"] * cfg["gpu_hour_cny"] / 3600
+    return row, details
+
+
+def ratio(num, den):
+    return num / den if den else None
+
+
+def summarize(rows):
+    result = {key: sum(r[key] for r in rows) for key in rows[0] if key not in ("group", "case", "seed", "stop")}
+    result.update(runs=len(rows), win_rate=result["won"] / len(rows), no_mc=sum(not r["opportunities"] for r in rows),
+                  mc=ratio(result["correct"], result["opportunities"]),
+                  coverage=ratio(result["opportunities"], result["ports"]),
+                  overall=ratio(result["correct"], result["ports"]),
+                  large_rate=ratio(result["large_calls"], result["calls"]),
+                  mean_cost=result["cost"] / len(rows), cost_per_win=ratio(result["cost"], result["won"]))
+    return result
+
+
+def evaluate(folder):
+    rows, groups, ports = [], defaultdict(list), {}
+    for path in sorted(folder.glob("*/*/*/trace.json")):
+        trace = json.loads(path.read_text())
+        ref = json.loads((ROOT / "outputs/reference" / (trace["case"] + ".json")).read_text())
+        row, scores = measure(trace, ref)
+        rows.append(row)
+        groups[row["group"]].append(row)
+        ports[str(path.parent.relative_to(folder))] = scores
+    with (folder / "episodes.csv").open("w") as file:
+        writer = csv.DictWriter(file, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    totals = {group: summarize(part) for group, part in groups.items()}
+    for name, data in [("summary", totals), ("handoffs", ports)]:
+        (folder / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    for group, s in totals.items():
+        print(group, s["won"], "/", s["runs"], "tokens", s["tokens"], "CNY", round(s["cost"], 5),
+              "7B", s["large_calls"], "/", s["calls"], "MC", s["correct"], "/", s["opportunities"],
+              "of", s["ports"], "N/A", s["no_mc"])
+    return totals
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder", type=Path, nargs="?", default=ROOT / "outputs/main")
+    evaluate(parser.parse_args().folder)

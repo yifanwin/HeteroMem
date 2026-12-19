@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.deps/
+.models/
+third_party/AgentEscapeBench/
+outputs/
+*.log
+*.aux
+*.out
+*.nav
+*.snm
+*.toc

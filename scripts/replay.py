@@ -1,0 +1,82 @@
+"""Build a standalone viewer with the five presentation traces embedded."""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+samples = [
+    ("开发演示 · 两次正确交接", "demo/mixed/091c541b/0", 6),
+    ("失败一 · 专家改错", "main/mixed/229db497/1", 14),
+    ("对照一 · 保留扫描结果", "main/periodic/229db497/1", 14),
+    ("失败二 · 回查了别处", "main/mixed/041d7853/1", 34),
+    ("对照二 · 重新组合", "main/periodic/041d7853/1", 34),
+]
+records = [dict(name=name, start=start, row=json.loads((ROOT / "outputs" / p / "trace.json").read_text()))
+           for name, p, start in samples]
+page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeteroMem · 协作回放</title><style>
+*{box-sizing:border-box}body{background:#f0f5f5;color:#142f40;font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif;margin:0}
+header{background:#102d3d;color:white;padding:20px 5%}main{max-width:1260px;margin:auto;padding:22px}
+strong{color:#71e4c4;font-size:23px;margin-right:22px}button,select,label{cursor:pointer;border:1px solid #bdcfce;border-radius:7px;padding:8px 13px;background:white;color:#153441;font:inherit}
+button:hover,label:hover{border-color:#008577}button:disabled{opacity:.4}select{max-width:100%}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.grow{flex:1}h1{font-size:26px;margin:0 0 8px;overflow-wrap:anywhere}h2{font-size:17px;margin:10px 0;color:#00796f}
+.grid{display:grid;grid-template-columns:28% 1fr;gap:18px;margin:17px 0}
+article,nav,.bar{background:white;border-radius:12px;padding:18px}
+nav{max-height:73vh;overflow:auto;padding:10px}
+nav button{display:block;text-align:left;font-size:14px;border:0;width:100%;margin-bottom:4px;overflow-wrap:anywhere}
+.on{background:#00796f;color:white}.bad{color:#ad411c}.bad.on{color:#ffe1c0}
+pre{font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f7f8;padding:13px;border-radius:8px}
+#legend,small{color:#536e7c}summary{cursor:pointer;font-weight:600;margin:13px 0}code{font-weight:bold}
+#votes{color:#00685f;background:#e6f6f2;padding:12px;margin:12px 0}
+@media(max-width:780px){.grid{display:flex;flex-direction:column}nav{max-height:180px}main{padding:10px}}
+</style><header><strong>HeteroMem</strong> 协作密室 · 离线轨迹回放</header>
+<main><div class="row"><select id="list"></select><label>打开本地 trace.json<input hidden type="file" id="file" accept=".json"></label><span class="grow" id="meta"></span></div>
+<div class="bar row" style="margin-top:15px"><button id="prev">上一步</button><input class="grow" type="range" id="range" min="1"><button id="next">下一步</button><span id="count"></span></div>
+<div class="grid"><nav id="events"></nav><article>
+<h1 id="title"></h1><div id="legend"></div><div id="votes"></div>
+<h2>输入引用 · 点击追溯来源</h2><div class="row" id="refs"></div><pre id="args"></pre>
+<h2>原生返回与线索</h2><pre id="output"></pre>
+<details open><summary>用途状态变化</summary><pre id="changes"></pre></details>
+<details id="review"><summary>候选、模型原文与分数</summary><pre id="raw"></pre></details>
+</article></div><small>红字表示显式错误。✓ 只在原生提交成功后出现。★ 表示该动作由复核决定。暂缓不产生环境事件，相关请求在下一步的详情中列出。键盘左右键可切换事件。</small></main>
+<script>
+const cases=DATA_HERE;
+const el=id=>document.getElementById(id), put=(id,v)=>el(id).textContent=typeof v==='string'?v:JSON.stringify(v,null,2);
+let t,i;
+const action={investigate:'调查',tool_call:'操作工具',use_item:'使用物品',submit_answer:'提交'};
+const stop={win:'已通关',blocked:'无候选',step_limit:'达到步数上限',call_limit:'达到调用上限'};
+function add(c){el('list').add(new Option(c.name,cases.indexOf(c)))}
+function load(k){
+ const c=cases[k];t=c.row;el('list').value=k;el('range').max=t.events.length;
+ put('meta',[t.case,t.group,'排列 '+t.seed,stop[t.stop]].join('  /  '));
+ el('events').replaceChildren();
+ t.events.forEach((e,j)=>{
+ const b=document.createElement('button'); b.onclick=()=>draw(j);
+ b.textContent=e.id+'   '+e.role+'  '+e.node+(e.result.is_win?' ✓':t.decisions.some(d=>d.after===j&&d.review&&d.choice<d.options.length)?' ★':'');
+ el('events').append(b)});
+ draw(c.start-1)
+}
+function draw(j){
+ i=Math.min(t.events.length-1,Math.max(0,j)); const e=t.events[i],ds=t.decisions.filter(d=>d.after===i),d=ds[ds.length-1];
+ el('range').value=i+1;el('prev').disabled=!i;el('next').disabled=i+1===t.events.length;
+ put('count',e.id+' / '+t.events.length);
+ Array.from(el('events').children).forEach((b,k)=>b.className=(t.events[k].error?'bad ':'')+(k===i?'on':''));
+ const b=el('events').children[i],nav=el('events'); nav.scrollTop+=b.getBoundingClientRect().top-nav.getBoundingClientRect().top-nav.clientHeight/3;
+ put('title',e.role+' 区  /  '+action[e.op]+'  ·  '+e.node);
+ put('legend','目标 '+t.goal+'   ·   '+(e.result.is_win?'原生提交成功':e.error?'显式错误':'本步无显式错误'));
+ const c=d&&t.calls[d.actor_call-1],r=d&&d.review&&t.calls[d.expert_call-1];
+ put('votes',!d?'按公开协议执行，无额外模型调用':('初选 '+c.token+'  ·  '+c.model+(r?'   →   复核 '+r.token+'  ·  '+r.model+'   /   '+d.trigger:'   ·   未复核')+(d&&d.suppressed?'   /   '+d.suppressed:'')));
+ el('refs').replaceChildren();
+ for(const [p,v] of Object.entries(e.refs)){
+ let b=document.createElement('button');b.textContent=p+' ← '+v;b.disabled=v[0]!=='E';b.onclick=()=>draw(parseInt(v.slice(1))-1);el('refs').append(b)}
+ put('args',Object.keys(e.args).length?e.args:'无输入参数');put('output',e.result);put('changes',Object.keys(e.changes).length?e.changes:'无变化');
+ el('review').hidden=!ds.length;put('raw',ds.map(v=>({decision:v,actor:t.calls[v.actor_call-1],expert:t.calls[v.expert_call-1]})))
+}
+cases.forEach(add);el('list').onchange=e=>load(+e.target.value);el('range').oninput=e=>draw(+e.target.value-1);
+el('prev').onclick=()=>draw(i-1);el('next').onclick=()=>draw(i+1);document.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')draw(i-1);if(e.key==='ArrowRight')draw(i+1)};
+el('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const row=JSON.parse(await f.text());cases.push({name:row.group+' '+row.case+' / '+row.seed,row,start:1});add(cases[cases.length-1]);load(cases.length-1)};
+load(0);
+</script></html>"""
+(ROOT / "reports/delivery/Replay.html").write_text(
+    page.replace("DATA_HERE", json.dumps(records, ensure_ascii=False).replace("<", r"\u003c")))
+

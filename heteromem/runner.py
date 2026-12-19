@@ -1,0 +1,165 @@
+"""Run one shared native session per case, without loading reference actions."""
+import argparse
+import json
+import random
+from collections import deque
+from dataclasses import asdict
+from pathlib import Path
+
+import yaml
+
+from .agents import agenda, prompt
+from .environment import ROLES, Room
+from .memory import Notebook
+from .model import Policy
+from .scheduler import Router, rotate
+from .setup_bench import ROOT, REV
+
+GROUPS = ("small", "large", "mixed", "recent", "periodic")
+
+
+class Episode:
+    def __init__(self, room, cfg, group, policies, seed):
+        self.room, self.cfg = room, cfg
+        self.book = Notebook(room.public, simple=group == "recent")
+        self.router = Router(cfg, periodic=group == "periodic")
+        self.actor = policies["large" if group == "large" else "small"]
+        self.expert = policies["small" if group == "small" else "large"]
+        self.calls, self.decisions = [], []
+        self.rng = random.Random(seed)
+        self.previous = "C"
+        self.queue = deque()
+        self.done, self.deferred = set(), {}
+        self.initial = {r: dict(v) for r, v in room.visible.items()}
+
+    def scan(self):
+        # Each role can only discover its own visible entities. A hint licenses a rescan.
+        start = (ROLES.index(self.previous) + 1) % 3
+        for role in ROLES[start:] + ROLES[:start]:
+            for node in sorted(self.room.visible[role]):
+                if node not in self.book.interfaces:
+                    return role, node, "investigate", {}
+
+    def decide(self, task):
+        self.rng.shuffle(task.options)
+        text, refs = prompt(self.book, task, self.room.goal)
+        vote = self.actor.choose(text, len(task.options) + 1)
+        self.calls.append(dict(vote, role=task.role, review=False))
+        route = self.router.route(task, vote, refs, len(self.calls))
+        choice = vote["index"]
+        d = dict(role=task.role, node=task.node, after=len(self.book.events), options=task.options,
+                 retrieved=refs, actor_call=len(self.calls), **route)
+        if route["review"]:
+            raw, _ = prompt(self.book, task, self.room.goal, expert=True)
+            advice = self.expert.choose(raw, len(task.options) + 1)
+            self.calls.append(dict(advice, role="expert", review=True))
+            d["expert_call"] = len(self.calls)
+            choice = advice["index"]
+        d["choice"] = choice
+        self.decisions.append(d)
+        if choice == len(task.options):
+            self.deferred[task.node] = self.deferred.get(task.node, 0) + 1
+            self.router.stalled += 1
+            return None
+        return task.role, task.node, task.op, task.options[choice]
+
+    def execute(self, role, node, op, refs):
+        self.previous = role
+        args = self.book.expand(node, refs)
+        result = self.room.act(role, node, op, args)
+        event = self.book.record(role, node, op, refs, args, result)
+        if result.get("is_win"):
+            return "win"
+        if event["error"]:
+            self.router.stalled += 1
+            if op == "submit_answer":
+                self.done.discard(node)
+            if self.router.stalled >= 2:
+                self.reopen()
+            return
+        self.router.stalled = 0
+        if op in ("tool_call", "use_item"):
+            self.done.add(node)
+        if event["published"]:
+            self.deferred.clear()
+            if node == self.room.goal:
+                self.queue.appendleft((role, node, "submit_answer", {"answer": event["published"][0]}))
+        if result.get("investigate_hints"):
+            self.queue.append((role, node, "investigate", {}))
+        # Public terminal protocol: probe each additional output mode using accepted inputs.
+        if node.startswith("terminal_") and len(refs) == 2 and op == "tool_call":
+            keys = ["slot_a", "slot_b"] if "slot_a" in refs else ["num1"]
+            for key in keys:
+                self.queue.append((role, node, op, {key: refs[key]}))
+
+    def reopen(self):
+        # A failed downstream action can justify another attempt, never an automatic retraction.
+        for attempt in reversed(self.book.events):
+            if attempt["error"]:
+                for ref in attempt["refs"].values():
+                    source = self.book.facts[ref].node
+                    if source in self.done and any(
+                        self.book.notes[k].state in {"pending", "conflicted"}
+                        for k in self.book.lineage.get(ref, ())
+                    ):
+                        self.done.remove(source)
+                        return
+
+    def play(self):
+        while len(self.book.events) < self.cfg["max_steps"]:
+            action = self.queue.popleft() if self.queue else self.scan()
+            if not action:
+                if len(self.calls) >= self.cfg["max_calls"]:
+                    return "call_limit"
+                tasks = [task for task in agenda(self.book, self.cfg, self.done, self.deferred)
+                         if self.deferred.get(task.node, 0) < 2]
+                if not tasks:
+                    return "blocked"
+                action = self.decide(rotate(tasks, self.previous))
+                if not action:
+                    continue
+            if self.execute(*action) == "win":
+                return "win"
+        return "step_limit"
+
+    def trace(self, case, group, seed):
+        stop = self.play()
+        return dict(case=case, group=group, seed=seed, config=self.cfg, upstream=REV,
+                    initial=self.initial, goal=self.room.goal, public=self.room.public,
+                    intro=self.room.intro, events=self.book.events, calls=self.calls,
+                    decisions=self.decisions, notes={k: asdict(v) for k, v in self.book.notes.items()},
+                    stop=stop)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS[:3]))
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    parser.add_argument("--cases", nargs="+")
+    parser.add_argument("--out", type=Path, default=ROOT / "outputs/main")
+    parser.add_argument("--config", type=Path, default=ROOT / "configs/experiment.yaml")
+    args = parser.parse_args()
+    cfg = yaml.safe_load(args.config.read_text())
+    zones = json.loads((ROOT / "cases/zones.json").read_text())
+    cases = args.cases or list(zones)[1:]
+    policies = {}
+    for size in ("small", "large"):
+        if any(g == size or g not in ("small", "large") for g in args.groups):
+            policy = Policy(cfg[size], "cuda:0", cfg["context"])
+            policy.choose("Choose A or B.", 2)  # exclude cold initialization
+            policies[size] = policy
+    for seed in args.seeds:
+        for case in cases:
+            for group in args.groups:
+                path = args.out / group / case / str(seed) / "trace.json"
+                if path.exists():
+                    continue
+                room = Room(case, zones[case], f"{group}-{seed}")
+                row = Episode(room, cfg, group, policies, seed).trace(case, group, seed)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(row, ensure_ascii=False, indent=2))
+                print(group, case, seed, row["stop"], len(row["events"]), len(row["calls"]), flush=True)
+
+
+if __name__ == "__main__":
+    main()
