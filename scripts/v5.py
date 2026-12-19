@@ -19,12 +19,21 @@ def freeze(folder):
     arms = dict(large="Flash leads Flash", small="Qwen leads Qwen",
                 mixed="Flash leads Qwen", independent="Qwen without a leader")
     jobs = [(group, c, s) for s in range(3) for c in zones for group in arms]
-    plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Mixed native wins > both large and small",
+    plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Mixed native wins > every other arm on the same pairs",
                 secondary="Remote cost and local inference time",
                 arms=arms)
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "plan.json").open("x") as f:
         json.dump(plan, f, indent=2)
+
+
+def primary_result(wins):
+    """The paired plan gives each arm the same number of episodes."""
+    best = max(n for group, n in wins.items() if group != "mixed")
+    rivals = ", ".join(g for g, n in wins.items() if g != "mixed" and n == best)
+    margin = wins["mixed"] - best
+    verdict = "PASS" if margin > 0 else "FAIL"
+    return f"Primary {verdict} | mixed {wins['mixed']} vs {rivals} {best} | margin {margin:+d} wins"
 
 
 def team_scores(folder):
@@ -64,6 +73,7 @@ def team_scores(folder):
         writer = csv.DictWriter(f, fieldnames=rows[0])
         writer.writeheader()
         writer.writerows(rows)
+    return rows
 
 
 def main():
@@ -81,7 +91,9 @@ def main():
         raise ValueError("Plan belongs to another branch")
     if args.stage == "score":
         score(plan, folder)
-        team_scores(folder)
+        rows = team_scores(folder)
+        wins = {g: sum(row["won"] for row in rows if row["group"] == g) for g in plan["arms"]}
+        print(primary_result(wins))
     else:
         run_batch(plan, folder, args.stage, args.shard, args.gpu_memory_utilization)
 

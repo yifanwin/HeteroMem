@@ -17,7 +17,7 @@ from heteromem.v4.episode import Episode
 from heteromem.v5 import GROUPS
 from heteromem.assignments import Task, assignments
 from scripts.batch import run_batch
-from scripts.v5 import freeze
+from scripts.v5 import freeze, primary_result
 
 
 CASE = "420a410f"
@@ -42,6 +42,14 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_mixed_must_beat_every_other_arm(self):
+        wins = dict(large=16, small=15, mixed=17, independent=17)
+        self.assertIn("FAIL", primary_result(wins))
+        wins["mixed"] = 18
+        self.assertIn("PASS", primary_result(wins))
+        for group in ("large", "small", "independent"):
+            self.assertIn("FAIL", primary_result(dict(wins, **{group:19})))
+
     def test_selective_leader_waits_for_stalled_work(self):
         ep = episode(leader_version="v5.5")
         ep.decisions = [{} for _ in range(12)]
