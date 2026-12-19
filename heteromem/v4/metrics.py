@@ -1,8 +1,19 @@
 """Offline-only V4 process metrics. Reference actions never enter gameplay."""
 from collections import Counter, defaultdict
+from functools import cache
 from itertools import combinations
 
+import yaml
+
 from ..memory import Notebook
+from ..setup_bench import ROOT
+
+
+@cache
+def local_prices():
+    """Apply current local rates to archived V4 runs without editing their snapshots."""
+    cfg = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
+    return {key: cfg[key] for key in ("small_input", "small_output", "gpu_hour_cny")}
 
 
 def outputs(action):
@@ -96,17 +107,36 @@ def memory_metrics(row, trace, details):
             by_event[detail["event"]].append(detail)
     for bucket in ("short","medium","long","single","multiple","none"):
         row[bucket+"_opportunities"] = row[bucket+"_correct"] = 0
-    retrieved = {d["event"]:d["retrieved"] for d in trace["decisions"] if "event" in d}
+    decisions = {d["event"]:d for d in trace["decisions"] if "event" in d}
+    revised = trace["config"].get("suite") == "v4b"
+    if revised:
+        row.update(recovered_inputs=0, recovery_steps=0, long_multi=0, long_multi_correct=0,
+                   long_menu_multi=0, long_menu_multi_correct=0)
     book = Notebook(trace["public"])
     for index,e in enumerate(trace["events"],1):
         node = e["node"]
         for detail in by_event[e["id"]]:
             key = detail["target"].split(".",1)[1]
-            ids = port_options(node, book.interfaces[node], book, retrieved[e["id"]])[key]
+            d = decisions[e["id"]]
+            ids = port_options(node, book.interfaces[node], book, d["retrieved"])[key]
             choices = len({book.facts[r].value for r in ids})
             ref = detail["selected"] if detail["outcome"] == "correct" else detail["available"][-1]
             lag = index - int(ref.split(".")[0][1:])
             detail.update(lag=lag, choices=choices)
+            if revised:
+                call = trace["calls"][d.get("final_call",d["actor_call"])-1]
+                menu = call["candidates"].get(node,[])
+                values = {book.facts[m[key]].value for m in menu if m.keys()==e["args"].keys()}
+                # Fix age before seeing the choice, even if the agent picked an older duplicate.
+                age = index - int(detail["available"][-1].split(".")[0][1:])
+                detail.update(opportunity_lag=age, menu_values=len(values))
+                for label,n in (("long_multi",choices),("long_menu_multi",len(values))):
+                    if age > 6 and n > 1:
+                        row[label] += 1
+                        row[label+"_correct"] += detail["outcome"]=="correct"
+                if "recovery_steps" in detail:
+                    row["recovered_inputs"] += 1
+                    row["recovery_steps"] += detail["recovery_steps"]
             for bucket in ("short" if lag <= 3 else "medium" if lag <= 6 else "long",
                            "none" if not choices else "single" if choices == 1 else "multiple"):
                 row[bucket+"_opportunities"] += 1
@@ -168,6 +198,36 @@ def rates(total, ratio):
         total[metric] = ratio(total[num],total[den])
     for bucket in ("short","medium","long","single","multiple","none"):
         total[bucket+"_mc"] = ratio(total[bucket+"_correct"], total[bucket+"_opportunities"])
+    if "recovered_inputs" in total:
+        total["mean_recovery_steps"] = ratio(total["recovery_steps"], total["recovered_inputs"])
+        total["recovery_rate"] = ratio(total["recovered_inputs"], total["opportunities"]-total["correct"])
+        for k in ("long_multi","long_menu_multi"):
+            total[k+"_mc"] = ratio(total[k+"_correct"],total[k])
+
+
+def common_handoffs(ports):
+    """Compare the same case, order, producer and input field in all three main arms."""
+    groups = ("small","large","mixed")
+    rows = {g:{} for g in groups}
+    episodes = defaultdict(set)
+    for path,details in ports.items():
+        group,case,seed = path.split("/")
+        if group not in rows:
+            continue
+        episodes[group].add((case,seed))
+        for d in details:
+            if d.get("available"):
+                rows[group][case,seed,d["source"],d["target"]] = d
+    complete = set.intersection(*(episodes[g] for g in groups))
+    keys = set.intersection(*(set(rows[g]) for g in groups))
+    report = dict(complete_triples=len(complete), unmatched=sorted(set.union(*episodes.values())-complete))
+    for label,field in (("all",None),("long_multi","choices"),("long_menu_multi","menu_values")):
+        common = sorted(k for k in keys if not field or all(
+            rows[g][k]["opportunity_lag"]>6 and rows[g][k][field]>1 for g in groups))
+        correct = {g:sum(rows[g][k]["outcome"]=="correct" for k in common) for g in groups}
+        report[label] = dict(keys=common, n=len(common), correct=correct,
+                             mc={g:n/len(common) if common else None for g,n in correct.items()})
+    return report
 
 
 def paired(ports):
@@ -198,16 +258,16 @@ def plot_cost(totals, folder):
 
     fig = Figure(figsize=(9, 4.3), layout="constrained")
     ax = fig.subplots()
-    ax.set(title="V4   /   Native wins and estimated cost", xlabel="Estimated CNY per episode",
+    ax.set(title="V4   /   Native wins and remote inference cost", xlabel="Estimated CNY per episode",
            ylabel="Native win rate", ylim=(-.04, 1.04))
     ax.yaxis.set_major_formatter(PercentFormatter(1))
     ax.grid(color="#d8e3e8", linewidth=.7)
     ax.set_axisbelow(True)
     for group, s in totals.items():
         share = f"{s['large_rate']:.1%}" if s["large_rate"] is not None else "N/A"
-        label = f"{group}   {s['won']}/{s['runs']}   /   large {share}"
-        ax.scatter(s["mean_cost"], s["win_rate"], s=90, label=label,
+        label = f"{group}   {s['won']}/{s['runs']}   /   large {share}   /   ¥{s['mean_cost']:.5f}"
+        ax.scatter(s["mean_cost"], s["win_rate"], s=44, label=label,
                    marker="D" if group in ("recent","periodic") else "o")
-    ax.set_xlim(left=0)
+    ax.margins(x=.05)
     ax.legend(loc="center left", bbox_to_anchor=(1, .5), frameon=False)
     fig.savefig(folder / "cost.png", dpi=160)

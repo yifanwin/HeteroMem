@@ -2,3 +2,5 @@ vllm @ https://wheels.vllm.ai/b859e6d01b3101ced422c1fa5de7059c3beb8f3e/vllm-0.35
 PyYAML>=6
 matplotlib>=3.8
 python-pptx==1.0.2
+z3-solver==4.15.4.0
+pytz==2026.6

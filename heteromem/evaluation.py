@@ -35,6 +35,10 @@ def handoffs(trace, reference):
             else:
                 outcome = "correct"
                 recovered.add(pair)
+                if trace.get("config",{}).get("suite") == "v4b" and pair in scored:
+                    first = scored[pair]
+                    if first["outcome"] in ("wrong_choice","withdrawn","not_retrieved"):
+                        first.setdefault("recovery_steps",int(event["id"][1:])-int(first["event"][1:]))
             scored.setdefault(pair, dict(event=event["id"], selected=selected, available=matches, outcome=outcome))
         states.update(event["changes"])
         for ref in event["published"]:
@@ -47,6 +51,8 @@ def handoffs(trace, reference):
 
 
 def measure(trace, reference, reviews=None):
+    if trace["config"].get("profile") == "v4":
+        trace = dict(trace, config=trace["config"] | metrics.local_prices())
     details = handoffs(trace, reference)
     events, cfg, calls = trace["events"], trace["config"], trace["calls"]
     row = dict(group=trace["group"], case=trace["case"], seed=trace["seed"], stop=trace["stop"],
@@ -123,8 +129,13 @@ def summarize(rows):
 def evaluate(folder):
     rows, groups, ports = [], defaultdict(list), {}
     reviews, tiers, cases = {}, defaultdict(list), defaultdict(list)
+    suite = None
     for path in sorted(folder.glob("*/*/*/trace.json")):
         trace = json.loads(path.read_text())
+        current = trace["config"].get("suite","legacy")
+        if suite is not None and current != suite:
+            raise ValueError("Keep different case suites in separate output folders")
+        suite = current
         ref = json.loads((ROOT / "outputs/reference" / (trace["case"] + ".json")).read_text())
         key = str(path.parent.relative_to(folder))
         records = []
@@ -145,6 +156,8 @@ def evaluate(folder):
         writer.writerows(rows)
     totals = {group: summarize(part) for group, part in groups.items()}
     reports = dict(summary=totals, handoffs=ports)
+    if suite == "v4b":
+        reports["common"] = metrics.common_handoffs(ports)
     if reviews:
         reports.update(reviews=reviews, paired_ports=metrics.paired(ports),
                        by_case={f"{case}/{group}":summarize(part) for (case,group),part in cases.items()},

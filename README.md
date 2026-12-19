@@ -2,6 +2,39 @@
 
 在 AgentEscapeBench 上运行三个分区角色，比较全小、全大和按需复核。先打开 [六页报告](reports/delivery/v2/HeteroMem.pdf)、[汇报 PPT](reports/delivery/v2/HeteroMem.pptx)、[幻灯片预览](reports/delivery/v2/Slides.pdf) 或 [离线回放](reports/delivery/v2/Replay.html)。[交付记录](reports/delivery/v2/交付记录.md) 列出实际设置、结果与限制。
 
+## V4B 整局与专项评测
+
+[144 局整局结果](reports/delivery/v4/整局实验.md) · [整局回放](outputs/qwen4-deepseek/v4b/Replay.html) · [方案 B 评测记录](reports/delivery/v4/方案B评测.md) · [完整专项基线](reports/delivery/v4/完整专项基线.md) · [新版分区](cases/v4b.json) · [两关专项试跑](outputs/qwen4-deepseek/v4b/probes/pilot/summary.json)
+
+V4 和 V4B 只估算 Flash 的远端调用费用。本地 Qwen 的 Token 和 GPU 机时保留用量，费用均为 0。离线重算读取 [V4 配置](configs/v4.yaml) 中的本地单价，原始轨迹、回放和冻结清单保留运行时配置。
+
+按下文安装依赖并激活环境。使用原 V4 Agent，历史命令保持原题单。先准备新版参考与固定历史。如已有 `probes/plan.json`，直接使用已冻结的清单，跳过 `freeze`。
+
+```bash
+python -m heteromem.reference --v4b
+python -m scripts.v4.memory_audit --v4b
+python -m scripts.v4.bench freeze
+python -m heteromem.runner --profile v4 --suite v4b --groups small large mixed periodic --dry-run
+```
+
+专项先生成 Flash 的独立答案，再调用本地 Qwen 并汇总。运行前检查 `nvidia-smi`、`free -h`，选择空闲卡设置 `GPU`，准备远端密钥。去掉以下三条命令的 `--pilot` 可运行完整专项。已有结果只需运行 `score`，无需模型。更换冻结批次时，四个阶段统一指定 `--out 新目录`。
+
+```bash
+python -m scripts.v4.bench large --pilot
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m scripts.v4.bench small --pilot
+python -m scripts.v4.bench score --pilot
+```
+
+整局主实验与定期复核对照共 144 局。运行前先用上面的 `--dry-run` 确认待运行清单，结束后再次核对剩余数。
+
+```bash
+out=outputs/qwen4-deepseek/v4b
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m heteromem.runner --profile v4 --suite v4b --groups small large mixed periodic --gpu-memory-utilization 0.68
+python -m heteromem.audit "$out"
+python -m heteromem.evaluation "$out"
+python scripts/replay.py --v4 "$out"
+```
+
 ## V4 分层记忆与按需复核
 
 [实现与验证记录](reports/delivery/v4/实现与验证.md) · [三组小规模配对验证](reports/delivery/v4/三组小规模配对验证.md) · [P0 专家与记忆验证](reports/delivery/v4/P0验证.md) · [固定分区](cases/v4.json) · [配置](configs/v4.yaml)

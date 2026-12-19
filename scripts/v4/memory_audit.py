@@ -1,4 +1,5 @@
 """Offline audit over subsets and permutations of the successful reference actions."""
+import argparse
 from copy import copy
 import csv
 import json
@@ -205,8 +206,9 @@ def scheduled(case,zones,records,seed,group):
     return len(ep.calls)
 
 
-def audit(case,zones):
-    ref=json.loads((ROOT/"outputs/reference"/(case+".json")).read_text())
+def audit(case,zones,ref=None):
+    if ref is None:
+        ref=json.loads((ROOT/"outputs/reference"/(case+".json")).read_text())
     book,actions,deps,ports=baseline(case,zones,ref,0)
     possible=suppliers(book,actions)
     plan=Schedule(actions,deps,possible)
@@ -233,7 +235,8 @@ def audit(case,zones):
     witnesses["reorder_only"]=replay(case,zones,actions,full,reordered_group)
     full_cross,order=plan.minimum(plan.cross_window)
     witnesses["reorder_cross"]=replay(case,zones,actions,order,"mixed")
-    for label,group in [("steps","mixed"),("window","recent"),("reorder_only",reordered_group)]:
+    window_group="recent" if results["window"]<=CFG["recent"] else "mixed"
+    for label,group in [("steps","mixed"),("window",window_group),("reorder_only",reordered_group)]:
         witnesses[label+"_turns"]=[scheduled(case,zones,witnesses[label],s,group) for s in range(3)]
     baseline_lag=max(i-origin(r) for i,e in enumerate(book.events,1) for r in e["refs"].values() if origin(r))
     variants = ports[:]
@@ -256,16 +259,20 @@ def audit(case,zones):
 
 
 def main():
-    OUT.mkdir(exist_ok=True,parents=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--v4b", action="store_true")
+    suite = "v4b" if parser.parse_args().v4b else "v4"
+    output = OUT.parents[1] / "v4b/rooms" if suite == "v4b" else OUT
+    output.mkdir(exist_ok=True,parents=True)
     summary,ports=[],[]
-    for case,zones in json.loads((ROOT/"cases/v4.json").read_text()).items():
+    for case,zones in json.loads((ROOT/f"cases/{suite}.json").read_text()).items():
         row,variants,witnesses=audit(case,zones)
         print(*row.values(),flush=True)
         summary.append(row)
         ports.extend(variants)
-        (OUT/(case+".json")).write_text(json.dumps(witnesses,ensure_ascii=False,indent=2))
+        (output/(case+".json")).write_text(json.dumps(witnesses,ensure_ascii=False,indent=2))
     for name,rows in [("summary",summary),("ports",ports)]:
-        with (OUT/(name+".csv")).open("w") as f:
+        with (output/(name+".csv")).open("w") as f:
             writer=csv.DictWriter(f,fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)

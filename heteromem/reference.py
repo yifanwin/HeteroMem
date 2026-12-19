@@ -18,6 +18,7 @@ V4_CASES = {
     "complex": ["bce77c44", "cd4a6784", "420a410f", "a267e7bf"],
 }
 HIDDEN = {"Item", "Hidden_Item"}
+V4B_REPLACEMENTS = {"cd867395": "bdececa9", "cd4a6784": "6c05dc66"}
 
 
 def prepare(case):
@@ -105,24 +106,32 @@ def prepare(case):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--v4", action="store_true", help="Only prepare the V4 course set")
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--v4", action="store_true", help="Only prepare the V4 course set")
+    suite.add_argument("--v4b", action="store_true", help="Prepare the paired evaluation suite")
     args = parser.parse_args()
     directory = ROOT / "outputs/reference"
     directory.mkdir(parents=True, exist_ok=True)
     batches = [("zones", [DEV, *CANDIDATES]), ("transfer", TRANSFER)]
-    if args.v4:
-        batches = [("v4", sum(V4_CASES.values(), []))]
+    if args.v4 or args.v4b:
+        replacements = V4B_REPLACEMENTS if args.v4b else {}
+        tiers = {replacements.get(c,c):tier for tier, ids in V4_CASES.items() for c in ids}
+        batches = [("v4b" if args.v4b else "v4", list(tiers))]
     for name, cases in batches:
         manifest = {}
         for case in cases:
             zones, replay = prepare(case)
-            if args.v4:
-                replay["tier"] = next(k for k, ids in V4_CASES.items() if case in ids)
+            if args.v4 or args.v4b:
+                replay["tier"] = tiers[case]
                 used = {(a["node"], k) for a in replay["actions"] for k in a["args"]}
                 assert all((n, k) in used for _, _, n, k in replay["cross"])
             manifest[case] = zones
             print(case, len(replay["actions"]), len(replay["cross"]), replay["submit"]["is_win"])
-            (directory / f"{case}.json").write_text(json.dumps(replay, ensure_ascii=False, indent=2))
+            path = directory / f"{case}.json"
+            if args.v4b and path.exists():
+                assert json.loads(path.read_text()) == replay, case
+            else:
+                path.write_text(json.dumps(replay, ensure_ascii=False, indent=2))
         (ROOT / f"cases/{name}.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

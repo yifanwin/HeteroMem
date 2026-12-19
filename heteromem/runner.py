@@ -16,6 +16,7 @@ from .scheduler import Router, rotate
 from .setup_bench import ROOT, REV
 from .v3.episode import Episode as AutonomousEpisode
 from .v4.episode import Episode as TaskEpisode
+from .v4.metrics import local_prices
 
 GROUPS = ("small", "large", "mixed", "recent", "periodic")
 
@@ -146,6 +147,7 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3", "v4"), default="main")
+    parser.add_argument("--suite", choices=("v4b",), help="Use the revised 12 rooms with --profile v4")
     parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32", "v33"),
                         help="V3.1 a/b/c/d, V3.2 candidates or V3.3 output and source guidance")
     parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX","COUNT"),
@@ -176,20 +178,24 @@ def main():
     if args.profile == "v2":
         cfg.update(reserve_reviews=2, reserve_until=30)
     transfer = args.cases == ["transfer"]
+    if args.suite:
+        if args.profile != "v4" or transfer:
+            parser.error("--suite v4b requires the V4 course runner")
+        cfg["suite"] = args.suite
     base = ROOT / "outputs"
     if cfg.get("large_base_url"):
         base /= "qwen4-deepseek"
-    name = Path("v3.1") / args.variant if args.variant else Path(args.profile)
+    name = Path("v3.1") / args.variant if args.variant else Path(args.suite or args.profile)
     if args.variant in ("v32", "v33"):
         name = Path("v3." + args.variant[-1])
     folder = args.out or (base / "transfer" if transfer else base) / name
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())
     if args.profile == "v4" and not transfer:
-        course = json.loads((ROOT / "cases/v4.json").read_text())
+        course = json.loads((ROOT / "cases" / ((args.suite or "v4")+".json")).read_text())
         cases = args.cases or list(course)
         if any(c not in course for c in cases):
-            if not all(c in zones for c in cases):
+            if args.suite or not all(c in zones for c in cases):
                 parser.error("Use one suite per run: V4 course, V3 development or transfer")
             folder = args.out or base / "v4-dev"
         else:
@@ -205,7 +211,10 @@ def main():
             for group in args.groups:
                 path = folder / group / case / str(seed) / "trace.json"
                 if path.exists():
-                    if json.loads(path.read_text())["config"] != cfg:
+                    saved = json.loads(path.read_text())["config"]
+                    if args.profile == "v4":
+                        saved.update({k: cfg[k] for k in local_prices()})
+                    if saved != cfg:
                         raise ValueError(f"Different config at {path}, use a separate --out")
                     continue
                 jobs.append((group, case, seed, path))

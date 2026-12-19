@@ -76,6 +76,8 @@ def main():
     if (ROOT / "cases/transfer.json").exists():
         zones.update(json.loads((ROOT / "cases/transfer.json").read_text()))
     zones.update(json.loads((ROOT / "cases/v4.json").read_text()))
+    if (ROOT / "cases/v4b.json").exists():
+        zones.update(json.loads((ROOT / "cases/v4b.json").read_text()))
     paths = sorted(folder.glob("*/*/*/trace.json"))
     assert paths
     for path in paths:

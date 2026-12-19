@@ -11,7 +11,7 @@ from heteromem.setup_bench import ROOT
 from heteromem.v3.protocol import Action, port_options
 from heteromem.v4.context import chat, encode, review_view
 from heteromem.v4.episode import Episode
-from heteromem.v4.metrics import action_grade
+from heteromem.v4.metrics import action_grade, local_prices
 from heteromem.v4.review import Question, recommendation
 from heteromem.v4.tasks import validate
 
@@ -239,7 +239,7 @@ def score(plan):
         writer = csv.DictWriter(f,fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    summary = summarize(rows,calls,plan["config"])
+    summary = summarize(rows,calls,plan["config"] | local_prices())
     (OUT/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     print(summary)
 
