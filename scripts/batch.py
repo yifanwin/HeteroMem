@@ -1,0 +1,133 @@
+"""Single-version mixed batch. One local model serves independent rooms."""
+from concurrent.futures import Future, ThreadPoolExecutor
+import json
+from queue import Empty, Queue
+from threading import Semaphore
+from time import sleep
+
+from heteromem.environment import Room
+from heteromem.evaluation import evaluate, handoffs
+from heteromem.model import ChatPolicy, VllmPolicy
+from heteromem.v4.episode import Episode
+from heteromem.v4.metrics import outputs
+
+
+class LocalQueue:
+    def __init__(self):
+        self.pending = Queue()
+
+    def generate(self, prompt, limit):
+        result = Future()
+        self.pending.put((prompt, result))
+        return result.result(timeout=600)
+
+    def serve(self, model, jobs, limit):
+        batch = 0
+        while not all(j.done() for j in jobs):
+            try:
+                items = [self.pending.get(timeout=.2)]
+            except Empty:
+                continue
+            sleep(.05)
+            while not self.pending.empty():
+                items.append(self.pending.get_nowait())
+            batch += 1
+            prompts = [p for p, _ in items]
+            rows = model.generate_batch(prompts, limit)
+            for (_, result), row in zip(items, rows, strict=True):
+                result.set_result(dict(row, batch=batch, batch_size=len(rows)))
+            if batch % 5 == 1:
+                print('batch', batch, len(rows), 'max_output', max(r['output'] for r in rows), 'done', sum(j.done() for j in jobs), flush=True)
+
+
+class ReviewPolicy(ChatPolicy):
+    slots = Semaphore(3)
+
+    def generate(self, prompt, limit):
+        with self.slots:
+            return super().generate(prompt, limit)
+
+
+def run(group, case, seed, path, zones, cfg, policies):
+    room = Room(case, zones[case], f"{group}-{seed}")
+    trace = Episode(room, cfg, group, policies, seed).trace(case, group, seed)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".partial")
+    tmp.write_text(json.dumps(trace, ensure_ascii=False))
+    tmp.replace(path)
+    print(group, case, seed, trace["stop"], len(trace["calls"]), flush=True)
+
+
+def run_batch(plan, folder, shard, utilization):
+    cfg = plan["config"]
+    jobs = []
+    index, count = shard
+    if not 0 <= index < count:
+        raise ValueError("Expected 0 <= INDEX < COUNT")
+    pairs = list(dict.fromkeys((c,s) for _,c,s in plan["jobs"]))
+    selected = set(pairs[index::count])
+    for group, case, seed in plan["jobs"]:
+        if (case,seed) not in selected:
+            continue
+        path = folder / group / case / str(seed) / "trace.json"
+        if path.exists():
+            assert json.loads(path.read_text())["config"] == cfg
+        else:
+            jobs.append((group,case,seed,path))
+    if not jobs:
+        return
+    workers = len(jobs)
+    policies = {"large": ReviewPolicy(cfg["large"], cfg["large_base_url"], cfg["context"]),
+                "small": LocalQueue()}
+    model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
+    with ThreadPoolExecutor(workers) as pool:
+        runs = [pool.submit(run, *job, plan["zones"], cfg, policies) for job in jobs]
+        policies["small"].serve(model, runs, cfg["max_output"])
+        for job in runs:
+            job.result()
+
+
+def score(plan, folder):
+    expected = {(g,c,s) for g,c,s in plan["jobs"]}
+    results = {}
+    for path in folder.glob("*/*/*/trace.json"):
+        trace = json.loads(path.read_text())
+        assert trace["config"] == plan["config"]
+        group, case, seed = trace["group"], trace["case"], trace["seed"]
+        assert path == folder / group / case / str(seed) / "trace.json"
+        results[group, case, seed] = trace["stop"]
+    if results.keys() != expected:
+        raise ValueError(f"Missing {len(expected - results.keys())}, unexpected {len(results.keys() - expected)}")
+    evaluate(folder)
+
+
+def first_attempt(trace, request):
+    """Number of team decisions to the first executed mode advertising this output."""
+    for delay, decision in enumerate(trace["decisions"][request["opened"]:], 1):
+        action = decision.get("chosen", {})
+        if "event" not in decision or action.get("node_id") != request["node"]:
+            continue
+        call = trace["calls"][decision.get("final_call", decision["actor_call"]) - 1]
+        if any(t["node"] == request["node"] and t["op"] == action["action"]
+               and set(t["inputs"]) == action["arguments"].keys() and request["field"] in t["outputs"]
+               for t in call["tasks"]):
+            return delay
+    return None
+
+
+def stats(trace, reference):
+    requests = trace["requests"]
+    delays = [d for r in requests if (d := first_attempt(trace, r)) is not None]
+    expected = {(a["node"], k): v for a in reference["actions"] for k, v in a["args"].items()}
+    produced = set()
+    for event in trace["events"]:
+        for ref in event["published"]:
+            field = ref.split(".", 1)[1]
+            produced.add((event["node"], field, outputs(event)[field]))
+    ports = handoffs(trace, reference)
+    covered = sum((src, field, expected[node, key]) in produced
+                  for src, field, node, key in reference["cross"])
+    return dict(won=int(trace["stop"] == "win"), opened=len(requests),
+                fulfilled=sum(bool(r["fulfilled"]) for r in requests),
+                attempted=len(delays), within3=sum(d <= 3 for d in delays), delay_sum=sum(delays),
+                ports=len(ports), covered=covered, used=sum(p["eventual"] for p in ports))

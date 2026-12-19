@@ -11,7 +11,7 @@ from heteromem.setup_bench import ROOT
 from heteromem.v3.protocol import Action
 from heteromem.v4.context import actor_view
 from heteromem.v4.episode import Episode
-from heteromem.v5 import GROUPS, Leader, Task, decode
+from heteromem.v5 import GROUPS, Task, decode
 
 
 CASE = "420a410f"
@@ -55,7 +55,7 @@ class TestV5(unittest.TestCase):
                  "item_16_34b4","calc_gcd","calc_bigmul_8a0c","num_base_convert"]
         actors = Sequence("small", [dict(action="investigate", node_id=n) for n in nodes])
         ep = Episode(Room(CASE, ZONES, "v5-test"), cfg, "mixed",
-                     dict(small=actors, large=Sequence("large", [PLAN])), 0)
+                     dict(small=actors, large=Sequence("large", [dict(PLAN, B=[4, "Inspect multiplier"])])), 0)
         trace = ep.trace(CASE, "mixed", 0)
         self.assertEqual(len(trace["calls"]), 9)
         self.assertEqual(trace["stop"], "call_limit")
@@ -91,7 +91,6 @@ class TestV5(unittest.TestCase):
 
     def test_reserve_gates_and_deadlock(self):
         ep = episode()
-        ep.leader = Leader("reserve")
         leader = ep.leader
         leader.history = [dict(after=6), dict(after=12)]
         leader.reports["B"] = "Need input"
@@ -119,7 +118,6 @@ class TestV5(unittest.TestCase):
 
     def test_follow_filters_and_prioritizes_without_forcing(self):
         ep = episode()
-        ep.leader = Leader("follow")
         ep.apply("B", Action("investigate", "item_16_34b4"), {})
         ep.apply("A", Action("investigate", "calc_inv_mod"), {})
         _, choices = ep.leader.view(ep, "initial")
@@ -140,7 +138,7 @@ class TestV5(unittest.TestCase):
         self.assertIsNone(ep.leader.assignment("A"))
 
     def test_v51_replay(self):
-        cfg = dict(CFG, leader_policy="v51", max_calls=8)
+        cfg = dict(CFG, max_calls=8)
         nodes = ["container_1", "num_base_convert_60f7", "terminal_2", "calc_inv_mod",
                  "item_16_34b4", "calc_gcd", "calc_bigmul"]
         workers = Sequence("small", [dict(action="investigate", node_id=n) for n in nodes])
@@ -153,7 +151,6 @@ class TestV5(unittest.TestCase):
 
     def test_failed_inputs_are_visible_on_retry(self):
         ep = episode()
-        ep.leader = Leader("v51")
         ep.apply("A", Action("investigate", "calc_bigmul"), {})
         task = Task("calc_bigmul", "Produce the product", "tool_call")
         ep.leader.tasks["A"] = task

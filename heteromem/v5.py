@@ -34,18 +34,6 @@ def assignable_op(ep, node, states, refs):
     return next((t.op for t in states if t.state in ("NEW", "READY", "ACTIVE", "REVIEW")), "")
 
 
-def original_op(ep, node):
-    info = ep.book.interfaces.get(node)
-    if not info:
-        return "investigate"
-    if node == ep.room.goal and any(f.node == node and not ep.book.withdrawn(r)
-                                  for r, f in ep.book.facts.items()):
-        return "submit_answer"
-    if "required_inputs" in info:
-        return "use_item"
-    return "tool_call" if "inputs" in info else "investigate"
-
-
 def decode(raw, devices, ep):
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get("goal"), str) or not data["goal"].strip():
@@ -61,16 +49,14 @@ def decode(raw, devices, ep):
         node, op = devices.get(number, ("", ""))
         if node not in ep.room.visible[role] or not objective.strip():
             raise ValueError(f"Invalid assignment to {role}.")
-        tasks[role] = Task(node, compact(objective, 170), op or original_op(ep, node))
+        tasks[role] = Task(node, compact(objective, 170), op)
     if not isinstance(data.get("first"), str) or data["first"] not in tasks:
         raise ValueError("First station needs an active assignment.")
     return compact(data["goal"], 180), data["first"], tasks
 
 
 class Leader:
-    def __init__(self, policy="v5"):
-        self.reserve = policy in ("reserve", "v51")
-        self.follow = policy in ("follow", "v51")
+    def __init__(self):
         self.goal = ""
         self.tasks: dict[str, Task] = {}
         self.history = []
@@ -79,7 +65,7 @@ class Leader:
 
     def assignment(self, role):
         task = self.tasks.get(role)
-        if self.follow and task and task.status in ("pending", "failed", "withdrawn"):
+        if task and task.status in ("pending", "failed", "withdrawn"):
             return task
 
     def briefing(self):
@@ -95,7 +81,7 @@ class Leader:
         if len(self.history) >= ep.cfg["max_reviews"] or len(ep.calls)+2 > ep.cfg["max_calls"]:
             return ""
         if all(r in ep.waiting or not ep.room.visible[r] for r in ROLES):
-            if self.reserve and self.history and self.history[-1]["after"] == len(ep.book.events):
+            if self.history and self.history[-1]["after"] == len(ep.book.events):
                 return ""
             return "blocked" if len(ep.decisions) > self.last else ""
         if not self.history:
@@ -103,13 +89,12 @@ class Leader:
         elapsed = len(ep.decisions) - self.last
         if elapsed < 6:
             return ""
-        if self.reserve:
-            # Release the last two slots as either resource runs down.
-            used = len(self.history)
-            if used >= 2:
-                steps, calls = (20, 30) if used == 2 else (40, 60)
-                if len(ep.book.events) < steps and len(ep.calls) < calls:
-                    return ""
+        # Release the last two slots as either resource runs down.
+        used = len(self.history)
+        if used >= 2:
+            steps, calls = (20, 30) if used == 2 else (40, 60)
+            if len(ep.book.events) < steps and len(ep.calls) < calls:
+                return ""
         if self.tasks and all(t.status == "executed" for t in self.tasks.values()):
             return "stage"
         if self.reports or any(t.status in ("failed", "withdrawn") for t in self.tasks.values()):
@@ -132,20 +117,19 @@ class Leader:
                  f"{ep.cfg['max_reviews']-len(self.history)}", self.briefing()]
         lines.extend(f"{r} blocked: {msg}" for r,msg in self.reports.items())
         lines.extend(f"{senders} need {owner}/{node}.{port}" for (owner,node,port),senders in ep.requests.items())
-        if self.follow:
-            lines.append("Assign only numbered operations. '-' is context only. Resolve blocked work via its supplier. Change rejected inputs.")
-            for task in self.tasks.values():
-                if task.status == "failed":
-                    event = book.events[int(task.event[1:])-1]
-                    lines.append(f"Rejected {task.node} {event['refs']} {compact(event['error'], 110)}")
+        lines.append("Assign only numbered operations. '-' is context only. Resolve blocked work via its supplier. Change rejected inputs.")
+        for task in self.tasks.values():
+            if task.status == "failed":
+                event = book.events[int(task.event[1:])-1]
+                lines.append(f"Rejected {task.node} {event['refs']} {compact(event['error'], 110)}")
         devices = {}
         for role in ROLES:
             for node in sorted(ep.room.visible[role]):
                 states = tasks_for(book, node, refs, ep.since[role][node])
                 state = "/".join(t.state for t in states)
-                op = assignable_op(ep, node, states, refs) if self.follow else ""
+                op = assignable_op(ep, node, states, refs)
                 number = "-"
-                if op or not self.follow:
+                if op:
                     number = len(devices)+1
                     devices[number] = (node, op)
                 if op:
@@ -167,7 +151,7 @@ class Leader:
         if not reason:
             return
         messages, devices = self.view(ep, reason)
-        if self.follow and not devices:
+        if not devices:
             return
         result = ep.expert.generate(messages, ep.cfg["max_output"])
         result.update(role="leader", review=False)

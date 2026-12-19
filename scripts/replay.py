@@ -98,7 +98,7 @@ function timeline(row){
 function add(c){el('list').add(new Option(c.name,cases.indexOf(c)))}
 function load(k){
  const c=cases[k];t=timeline(c.row);el('list').value=k;el('range').max=t.events.length;
- put('meta',[t.case,t.config.variant==='v5'?'V5 · '+t.group:t.config.variant||t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
+ put('meta',[t.case,t.config.variant==='v5'?(t.config.leader_version||'V5')+' · '+t.group:t.config.variant||t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
  el('events').replaceChildren();
  t.events.forEach((e,j)=>{
  const b=document.createElement('button'); b.onclick=()=>draw(j);

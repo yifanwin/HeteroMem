@@ -6,24 +6,19 @@ import json
 import yaml
 
 from heteromem.setup_bench import ROOT
-from heteromem.v5 import GROUPS
-from scripts.v4.demand import stats
-from scripts.v4.frontier import BASE, run_batch, score
+from .batch import run_batch, score, stats
 
-FOLDERS = {"v5": "v5", "reserve": "v5.1-reserve", "follow": "v5.1-follow", "v51": "v5.1"}
+VERSION = "v5.1"
+OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 
-def freeze(folder, policy):
+def freeze(folder):
     cfg = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
-    cfg.update(profile="v4", suite="v4b", variant="v5")
-    if policy != "v5":
-        cfg["leader_policy"] = policy
+    cfg.update(profile="v4", suite="v4b", variant="v5", leader_version=VERSION)
     zones = json.loads((ROOT / "cases/v4b.json").read_text())
-    jobs = [(g, c, s) for s in range(3) for c in zones for g in GROUPS]
-    plan = dict(config=cfg, zones=zones, jobs=jobs,
-                primary="Native wins by case and permutation. Compare mixed to all four controls.",
-                arms=dict(independent="Qwen alone", small="Qwen leads Qwen", mixed="Flash leads Qwen",
-                          large="Flash leads Flash", expert="Qwen with local Flash review"))
+    jobs = [("mixed", c, s) for s in range(3) for c in zones]
+    plan = dict(config=cfg, zones=zones, jobs=jobs, primary="Native wins and complete handoff wins",
+                arms=dict(mixed="Flash leads Qwen"))
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "plan.json").open("x") as f:
         json.dump(plan, f, indent=2)
@@ -59,21 +54,22 @@ def team_scores(folder):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=("freeze", "local", "large", "score"))
+    parser.add_argument("stage", choices=("freeze", "local", "score"))
     parser.add_argument("--shard", nargs=2, type=int, default=(0, 1), metavar=("INDEX", "COUNT"))
     parser.add_argument("--gpu-memory-utilization", type=float, default=.72)
-    parser.add_argument("--policy", choices=FOLDERS, default="v5")
     args = parser.parse_args()
-    folder = BASE / FOLDERS[args.policy]
+    folder = OUT
     if args.stage == "freeze":
-        freeze(folder, args.policy)
+        freeze(folder)
         return
     plan = json.loads((folder / "plan.json").read_text())
+    if plan["config"]["leader_version"] != VERSION:
+        raise ValueError("Plan belongs to another branch")
     if args.stage == "score":
         score(plan, folder)
         team_scores(folder)
     else:
-        run_batch(plan, folder, args.stage, args.shard, args.gpu_memory_utilization, remote_workers=18)
+        run_batch(plan, folder, args.shard, args.gpu_memory_utilization)
 
 
 if __name__ == "__main__":
