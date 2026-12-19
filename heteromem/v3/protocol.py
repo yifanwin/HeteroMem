@@ -110,3 +110,13 @@ def check(action: Action, role, room, book: Notebook, retrieved):
         error = port_error(node, p, args[key], book, retrieved)
         if error:
             raise ValueError(error)
+
+
+def check_repeat(action: Action, book: Notebook):
+    if action.action not in ("investigate", "tool_call", "use_item", "submit_answer"):
+        return
+    args = book.expand(action.node_id, action.arguments)
+    previous = next((e for e in reversed(book.events) if e["node"] == action.node_id
+                     and e["op"] == action.action and e["args"] == args), None)
+    if previous and not previous["result"].get("investigate_hints"):
+        raise ValueError(f"{action.node_id}: already executed at {previous['id']}. Change inputs or task.")

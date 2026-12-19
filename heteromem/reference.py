@@ -1,4 +1,5 @@
 """Offline preparation only. The policies never import this module."""
+import argparse
 import json
 from collections import defaultdict
 from graphlib import TopologicalSorter
@@ -11,6 +12,11 @@ CANDIDATES = """229db497 25a3ba06 041d7853 2435d26f
 2d1d9ac8 b6d0d3bd e2dd76e2 148a2d02
 5eefda51 0998524b ad399fad f61a2be1""".split()
 TRANSFER = ["0756c6fe", "9da0c9f5", "f064745e"]
+V4_CASES = {
+    "basic": ["d86442c8", "031b58b6", "f6f4950d", "121d3bf9"],
+    "memory": ["cd867395", "e1cd57a7", "0284d300", "954a7e3c"],
+    "complex": ["bce77c44", "cd4a6784", "420a410f", "a267e7bf"],
+}
 HIDDEN = {"Item", "Hidden_Item"}
 
 
@@ -98,12 +104,22 @@ def prepare(case):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--v4", action="store_true", help="Only prepare the V4 course set")
+    args = parser.parse_args()
     directory = ROOT / "outputs/reference"
     directory.mkdir(parents=True, exist_ok=True)
-    for name, cases in [("zones", [DEV, *CANDIDATES]), ("transfer", TRANSFER)]:
+    batches = [("zones", [DEV, *CANDIDATES]), ("transfer", TRANSFER)]
+    if args.v4:
+        batches = [("v4", sum(V4_CASES.values(), []))]
+    for name, cases in batches:
         manifest = {}
         for case in cases:
             zones, replay = prepare(case)
+            if args.v4:
+                replay["tier"] = next(k for k, ids in V4_CASES.items() if case in ids)
+                used = {(a["node"], k) for a in replay["actions"] for k in a["args"]}
+                assert all((n, k) in used for _, _, n, k in replay["cross"])
             manifest[case] = zones
             print(case, len(replay["actions"]), len(replay["cross"]), replay["submit"]["is_win"])
             (directory / f"{case}.json").write_text(json.dumps(replay, ensure_ascii=False, indent=2))

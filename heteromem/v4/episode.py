@@ -1,0 +1,122 @@
+"""V4 shares the native executor, budget loop, request queue and stall recovery with V3."""
+from dataclasses import asdict
+
+from ..environment import ROLES
+from ..v3.episode import Episode as AutonomousEpisode
+from ..v3.protocol import parse
+from .context import actor_view, encode, review_view
+from .review import question, recommendation
+from .tasks import validate
+
+
+class Episode(AutonomousEpisode):
+    def __init__(self, room, cfg, group, policies, seed, verbose=False):
+        super().__init__(room, cfg, group, policies, seed, verbose)
+        self.recover = True
+        self.since = {r:{n:"initial" for n in nodes} for r,nodes in self.initial.items()}
+        self.rotation = "C"
+        self.bonus = False
+        self.request_log = []
+
+    def events_in_view(self):
+        return self.book.events[-self.cfg["recent"]:] if self.group == "recent" else self.book.events
+
+    def next_role(self):
+        # A bonus does not move the ordinary cursor or create another bonus immediately.
+        if self.priority and not self.bonus:
+            self.bonus = True
+            role, self.priority = self.priority, ""
+            self.waiting.discard(role)
+            return role
+        self.bonus = False
+        self.previous = self.rotation
+        role = super().next_role()
+        if role:
+            self.rotation = role
+        return role
+
+    def call(self, role, *, advice=""):
+        view = actor_view(self, role, advice)
+        result = self.actor.generate(view.messages, self.cfg["max_output"])
+        result.update(role=role, review=False, retrieved=view.refs, candidates=view.candidates,
+                      tasks=[dict(asdict(t), inputs=list(t.inputs), outputs=list(t.outputs)) for t in view.tasks], bonus=self.bonus)
+        self.calls.append(result)
+        try:
+            action = parse(result["raw"])
+            validate(action, role, self.room, self.book, view.refs)
+            if advice and action.action == "request_expert":
+                raise ValueError("Choose a final action after review.")
+        except ValueError as exc:
+            result["error"] = str(exc)[:160]
+            return None
+        result["action"] = asdict(action)
+        return action
+
+    def review(self, proposal, d):
+        q = question(self, proposal, d)
+        if not q:
+            if proposal and proposal.action == "request_expert" and not d["suppressed"]:
+                d.update(trigger="request", suppressed="need_evidence_or_alternatives")
+            return proposal
+        d.update(trigger=q.reason)
+        if len(self.reviewed) >= self.cfg["max_reviews"] or len(self.calls)+2 > self.cfg["max_calls"]:
+            d["suppressed"] = "budget"
+            return proposal
+        if self.group != "periodic" and q.key in self.reviewed:
+            d["suppressed"] = "unchanged"
+            return proposal
+        self.reviewed.append(q.key)
+        team = q.reason == "cycle"
+        messages = review_view(self, q.node, q.refs, team)
+        result = self.expert.generate(messages, self.cfg["max_output"])
+        result.update(role="expert", review=True, retrieved=q.refs)
+        self.calls.append(result)
+        d.update(review=True, expert_call=len(self.calls), team_review=team)
+        try:
+            action, basis = recommendation(result["raw"], self, d["role"], q)
+        except ValueError as exc:
+            result["error"] = str(exc)[:160]
+            advice = "Invalid review. Decide independently."
+        else:
+            result.update(action=action, basis=basis)
+            if team:
+                d["proposer"], d["role"] = d["role"], action["target_agent"]
+                self.waiting.discard(d["role"])
+            advice = "Independent advice (verify and choose your own action): " + encode(action) + " " + basis
+        final = self.call(d["role"], advice=advice)
+        d.update(final_call=len(self.calls), retrieved=self.calls[-1]["retrieved"])
+        return final
+
+    def apply(self, role, action, d):
+        pending = dict(self.requests)
+        super().apply(role, action, d)
+        if action and action.action == "request_expert":
+            self.corrections[role] = f"Review unavailable ({d['suppressed']}). Check evidence or switch tasks."
+        for key, senders in self.requests.items():
+            for sender in senders:
+                if sender not in pending.get(key, ""):
+                    self.request_log.append(dict(sender=sender, owner=key[0], node=key[1], field=key[2],
+                                                 opened=len(self.decisions), fulfilled=None))
+        if "event" in d:
+            event = self.book.events[-1]
+            for req in self.request_log:
+                if not req["fulfilled"] and (req["owner"],req["node"],req["field"]) not in self.requests:
+                    req["fulfilled"] = event["id"]
+            for r in ROLES:
+                for n in self.room.visible[r]:
+                    if n not in self.since[r]:
+                        self.since[r][n] = event["id"]
+                        d.setdefault("revealed", []).append([r,n])
+                        if not self.priority or n == self.room.goal:
+                            self.priority = r
+            if event["node"] == self.room.goal and event["published"] and not event["error"]:
+                self.priority = role
+        if self.priority:
+            self.waiting.discard(self.priority)
+        if self.bonus:
+            self.priority = ""
+
+    def trace(self, case, group, seed):
+        trace = super().trace(case, group, seed)
+        trace["requests"] = self.request_log
+        return trace

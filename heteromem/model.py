@@ -1,4 +1,4 @@
-"""Single-letter decisions (V1/V2) and structured actions (V3)."""
+"""Single-letter decisions (V1/V2) and structured actions (V3/V4)."""
 from http.client import RemoteDisconnected
 import json
 import math
@@ -9,6 +9,10 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .setup_bench import ROOT
+
+
+def messages(prompt):
+    return [dict(role="user", content=prompt)] if isinstance(prompt, str) else prompt
 
 
 class Policy:
@@ -29,7 +33,7 @@ class Policy:
     def choose(self, prompt, n):
         import torch
 
-        ids = self.tok.apply_chat_template([dict(role="user", content=prompt)],
+        ids = self.tok.apply_chat_template(messages(prompt),
                                            add_generation_prompt=True, return_dict=False)
         if len(ids) > self.context:
             raise ValueError(f"Prompt exceeds budget: {len(ids)}")
@@ -66,7 +70,7 @@ class VllmPolicy:
     def _chat(self, prompt, params):
         start = perf_counter()
         result, = self.engine.chat(
-            [dict(role="user", content=prompt)], sampling_params=params,
+            messages(prompt), sampling_params=params,
             chat_template_kwargs={"reasoning_effort": "off"}, use_tqdm=False,
         )
         if len(result.prompt_token_ids) > self.context:
@@ -110,7 +114,7 @@ class ChatPolicy:
         self.key = os.getenv("DEEPSEEK_API_KEY") or (ROOT / ".models/.deepseek-key").read_text().strip()
 
     def _chat(self, prompt, limit, **options):
-        body = dict(model=self.name, messages=[dict(role="user", content=prompt)],
+        body = dict(model=self.name, messages=messages(prompt),
                     temperature=0, max_tokens=limit, thinking={"type": "disabled"}, **options)
         request = Request(self.url, json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})

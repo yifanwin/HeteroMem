@@ -15,6 +15,7 @@ from .model import ChatPolicy, Policy, VllmPolicy
 from .scheduler import Router, rotate
 from .setup_bench import ROOT, REV
 from .v3.episode import Episode as AutonomousEpisode
+from .v4.episode import Episode as TaskEpisode
 
 GROUPS = ("small", "large", "mixed", "recent", "periodic")
 
@@ -144,27 +145,28 @@ def main():
     parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS[:3]))
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
-    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3"), default="main")
+    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3", "v4"), default="main")
     parser.add_argument("--variant", choices=("a", "b", "c", "d", "v32", "v33"),
                         help="V3.1 a/b/c/d, V3.2 candidates or V3.3 output and source guidance")
     parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX","COUNT"),
                         help="Run a zero-based slice of the fixed job list")
     parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--dry-run", action="store_true", help="List pending jobs without loading either model")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--gpu-memory-utilization", type=float)
     args = parser.parse_args()
-    autonomous = args.profile == "v3"
-    if args.variant and not autonomous:
+    autonomous = args.profile in ("v3", "v4")
+    if args.variant and args.profile != "v3":
         parser.error("--variant requires --profile v3")
     if args.shard and not 0 <= args.shard[0] < args.shard[1]:
         parser.error("--shard needs 0 <= INDEX < COUNT")
     if args.paired and (not args.cases or len(args.cases) != len(args.seeds)):
         parser.error("--paired needs one seed per case")
-    config = args.config or ROOT / "configs" / ("v3.yaml" if autonomous else "experiment.yaml")
+    config = args.config or ROOT / "configs" / (f"{args.profile}.yaml" if autonomous else "experiment.yaml")
     cfg = yaml.safe_load(config.read_text())
     if autonomous:
-        cfg["profile"] = "v3"
+        cfg["profile"] = args.profile
         if args.variant:
             cfg["variant"] = args.variant
         if args.variant in ("v32", "v33"):
@@ -183,7 +185,17 @@ def main():
     folder = args.out or (base / "transfer" if transfer else base) / name
     manifest = "transfer" if transfer else "zones"
     zones = json.loads((ROOT / f"cases/{manifest}.json").read_text())
-    cases = list(zones) if transfer else args.cases or list(zones)[1:]
+    if args.profile == "v4" and not transfer:
+        course = json.loads((ROOT / "cases/v4.json").read_text())
+        cases = args.cases or list(course)
+        if any(c not in course for c in cases):
+            if not all(c in zones for c in cases):
+                parser.error("Use one suite per run: V4 course, V3 development or transfer")
+            folder = args.out or base / "v4-dev"
+        else:
+            zones = course
+    else:
+        cases = list(zones) if transfer else args.cases or list(zones)[1:]
     jobs = []
     for i, seed in enumerate(args.seeds):
         for j, case in enumerate([cases[i]] if args.paired else cases):
@@ -199,6 +211,10 @@ def main():
                 jobs.append((group, case, seed, path))
     pending = {job[0] for job in jobs}
     print(f"{args.profile} {folder} pending={len(jobs)}", flush=True)
+    if args.dry_run:
+        for group,case,seed,_ in jobs:
+            print(group,case,seed)
+        return
     policies = {}
     for size in ("small", "large"):
         if any(g == size or g not in ("small", "large") for g in pending):
@@ -215,7 +231,8 @@ def main():
     for group, case, seed, path in jobs:
         print("start", group, case, seed, flush=True)
         room = Room(case, zones[case], f"{group}-{seed}")
-        episode = (AutonomousEpisode(room, cfg, group, policies, seed, verbose=True) if autonomous
+        engine = TaskEpisode if args.profile == "v4" else AutonomousEpisode
+        episode = (engine(room, cfg, group, policies, seed, verbose=True) if autonomous
                    else Episode(room, cfg, group, policies, seed))
         row = episode.trace(case, group, seed)
         path.parent.mkdir(parents=True, exist_ok=True)

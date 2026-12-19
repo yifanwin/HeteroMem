@@ -7,7 +7,7 @@ from ..memory import Notebook
 from ..setup_bench import REV
 from .context import answer_candidate, candidate_hints, suggest_arguments, view
 from .dependencies import goal_support, guidance, missing_outputs
-from .protocol import Action, check, parse
+from .protocol import Action, check, check_repeat, parse
 from .recovery import alternatives, cycle, parse_plan, team_view
 
 
@@ -114,12 +114,8 @@ class Episode:
         try:
             action = parse(result["raw"])
             check(action, role, self.room, self.book, refs)
-            if self.recover and action.action in ("investigate", "tool_call", "use_item", "submit_answer"):
-                args = self.book.expand(action.node_id, action.arguments)
-                previous = next((e for e in reversed(self.book.events) if e["node"] == action.node_id
-                                 and e["op"] == action.action and e["args"] == args), None)
-                if previous and not previous["result"].get("investigate_hints"):
-                    raise ValueError(f"{action.node_id}: already executed at {previous['id']}. Change inputs or task.")
+            if self.recover:
+                check_repeat(action, self.book)
             if action.action == "request_expert" and (expert or advice):
                 raise ValueError("A review cannot request another review.")
         except ValueError as exc:

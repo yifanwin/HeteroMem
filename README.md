@@ -2,9 +2,36 @@
 
 在 AgentEscapeBench 上运行三个分区角色，比较全小、全大和按需复核。先打开 [六页报告](reports/delivery/v2/HeteroMem.pdf)、[汇报 PPT](reports/delivery/v2/HeteroMem.pptx)、[幻灯片预览](reports/delivery/v2/Slides.pdf) 或 [离线回放](reports/delivery/v2/Replay.html)。[交付记录](reports/delivery/v2/交付记录.md) 列出实际设置、结果与限制。
 
+## V4 分层记忆与按需复核
+
+[实现与验证记录](reports/delivery/v4/实现与验证.md) · [三组小规模配对验证](reports/delivery/v4/三组小规模配对验证.md) · [P0 专家与记忆验证](reports/delivery/v4/P0验证.md) · [固定分区](cases/v4.json) · [配置](configs/v4.yaml)
+
+先按下文的安装和验证步骤激活环境、设置缓存和准备模型。V4 默认使用新 12 关，三个排列为 0、1、2。离线生成标签并检查计划时不调用模型。
+
+```bash
+python -m heteromem.reference --v4
+python -m unittest discover -s tests
+python -m heteromem.runner --profile v4 --groups small large mixed recent periodic --dry-run
+```
+
+先运行 `nvidia-smi` 和 `free -h`，将 `GPU` 设为空闲卡号。主实验和消融组分别为 108 和 72 局，除全小组外均需远端密钥。使用 `--groups small --cases 25a3ba06 041d7853 --seeds 0` 可在旧开发关仅运行本地模型，默认另存到 `v4-dev`。并行时每张卡单独指定 `--shard INDEX COUNT`，索引从零开始。重跑会跳过同配置完整轨迹。
+
+```bash
+out=outputs/qwen4-deepseek/v4
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m heteromem.runner --profile v4 --groups small large mixed --gpu-memory-utilization 0.68
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m heteromem.runner --profile v4 --groups recent periodic --gpu-memory-utilization 0.68
+python -m heteromem.audit "$out"
+python -m heteromem.evaluation "$out"
+python scripts/replay.py --v4 "$out"
+```
+
+查阅 `summary.json`、`episodes.csv`、`by_case.json`、`tiers.json`、`handoffs.json`、`paired_ports.json`、`reviews.json` 和 `Replay.html`。多组评分还会生成 `cost.png`。未完成的局不进分母，正式报告前用同一批参数加 `--dry-run` 核对剩余任务。
+
+独立的建议干预实验默认读取 mixed。先执行 `python -m scripts.probe_v4 "$out"` 固定现场，再执行 `python -m scripts.probe_v4 "$out" --run large` 调用远端复核。小模型对照用 `CUDA_VISIBLE_DEVICES="$GPU" python -m scripts.probe_v4 "$out" --run small`。两者读取同一个 `probe/mixed/sites.json`，每个现场各做三次推理，原始响应和计费信息留在各自 JSONL。准备和运行都不会覆盖既有文件。
+
 ## V3 自主行动
 
-参见[课程要求与下一轮设计草案](reports/plan/课程要求与下一轮设计.md)和[V3.3 行动提示诊断](reports/delivery/v3.3/提示词诊断.md)。候选题单和单步测试不改变正式评测。
+参见[课程要求与下一轮设计草案](reports/plan/课程要求与下一轮设计.md)和[V3.3 行动提示诊断](reports/delivery/v3.3/提示词诊断.md)。V3 历史评测保持原题单。
 
 见[课程评测方案和启动记录](reports/plan/课程评测方案.md)、[V3 配置](configs/v3.yaml)和[开发关离线回放](outputs/qwen4-deepseek/v3-dev/Replay.html)。V3 保留模型和分区，区域 Agent 自主生成 JSON 动作。复核时由本区再决定是否采用建议。旧版报告、PPT 和回放仍对应 V2。
 
@@ -205,5 +232,6 @@ xelatex -halt-on-error HeteroMem.tex
 | `reference.py`、`evaluation.py`、`audit.py` | 离线参考回放、评分、逐步核对 |
 | `diagnostic.py` | 独立上下文与错误建议对照 |
 | `heteromem/v3/context.py`、`protocol.py`、`episode.py` | V3 观测与记忆检索、结构化动作校验、区域轮转和独立复核 |
+| `heteromem/v4/`、`scripts/probe_v4.py` | V4 任务状态、区域和专家上下文、求助、评测与干预实验 |
 
 轨迹中 `events` 含实际动作、引用、实参、原生反馈、发布字段及状态变化，`calls` 含提示、输出、模型、时间与用量。`decisions.after` 是决策时已完成的动作数，`actor_call`、`expert_call` 从 1 开始。V1/V2 的 `choice` 从 0 开始，等于候选数表示暂缓。V3 的 `raw` 为生成原文，`final_call` 指复核后本区再次决策，`chosen` 是最终动作，`event` 关联环境操作。复核未执行的原因见 `suppressed`。参考标签仅供独立评分和诊断，运行器不会导入参考解。

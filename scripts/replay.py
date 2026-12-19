@@ -10,6 +10,7 @@ parser.add_argument("--v3", action="store_true", help="Embed V3 development runs
 parser.add_argument("--v31", action="store_true", help="Embed paired V3 and V3.1 pilot decisions")
 parser.add_argument("--v32", action="store_true", help="Embed V3.1-C and V3.2 paired decisions")
 parser.add_argument("--v33", action="store_true", help="Embed V3.2 and V3.3 paired decisions")
+parser.add_argument("--v4", type=Path, help="V4 batch directory")
 args = parser.parse_args()
 destination = ROOT / "reports/delivery/v2/Replay.html"
 samples = [
@@ -42,8 +43,15 @@ if args.v31 or args.v32 or args.v33:
         if v in ("v32", "v33"):
             label, folder = "V3." + v[-1], "v3." + v[-1]
         samples.append((f"{case} · 排列 {seed} · {label}", f"qwen4-deepseek/{folder}/mixed/{case}/{seed}", 1))
-records = [dict(name=name, start=start, row=json.loads((ROOT / "outputs" / p / "trace.json").read_text()))
-           for name, p, start in samples]
+if args.v4:
+    destination = args.v4 / "Replay.html"
+    records = [dict(name=" · ".join(path.relative_to(args.v4).parts[:3]), start=1,
+                    row=json.loads(path.read_text())) for path in sorted(args.v4.glob("*/*/*/trace.json"))]
+    if not records:
+        parser.error("No V4 traces in that directory")
+else:
+    records = [dict(name=name, start=start, row=json.loads((ROOT / "outputs" / p / "trace.json").read_text()))
+               for name, p, start in samples]
 page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HeteroMem · 协作回放</title><style>
@@ -66,7 +74,7 @@ pre{font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:any
 <div class="bar row" style="margin-top:15px"><button id="prev">上一步</button><input class="grow" type="range" id="range" min="1"><button id="next">下一步</button><span id="count"></span></div>
 <div class="grid"><nav id="events"></nav><article>
 <h1 id="title"></h1><div id="legend"></div><div id="votes"></div>
-<details hidden open id="planner"><summary>输出需求与提交依据</summary><pre id="guidance"></pre></details>
+<details hidden open id="planner"><summary>任务状态与提交依据</summary><pre id="guidance"></pre></details>
 <details hidden id="hints"><summary id="hintTitle"></summary><pre id="combos"></pre></details>
 <h2>输入引用 · 点击追溯来源</h2><div class="row" id="refs"></div><pre id="args"></pre>
 <h2>原生返回与线索</h2><pre id="output"></pre>
@@ -80,7 +88,7 @@ let t,i;
 const action={investigate:'调查',tool_call:'操作工具',use_item:'使用物品',submit_answer:'提交',request_evidence:'请求取证',request_expert:'请求复核',wait:'等待',invalid:'无效动作'};
 const stop={win:'已通关',blocked:'停滞',step_limit:'达到步数上限',call_limit:'达到调用上限'};
 function timeline(row){
- if(row.config.profile!=='v3')return row;
+ if(!['v3','v4'].includes(row.config.profile))return row;
  const events=row.decisions.map((d,j)=>d.event?row.events[d.after]:{
    id:'D'+(j+1),role:d.role,node:(d.chosen||{}).node_id||'',op:(d.chosen||{}).action||'invalid',
    refs:{},args:d.chosen||{},error:d.invalid,result:d.invalid||d.reply||d.suppressed||'无环境操作',changes:{}});
@@ -107,7 +115,8 @@ function draw(j){
  put('legend','目标 '+t.goal+'   ·   '+(e.result.is_win?'原生提交成功':e.error?'显式错误':'本步无显式错误'));
  const c=d&&t.calls[d.actor_call-1],r=d&&d.review&&t.calls[d.expert_call-1];
  const final=d&&t.calls[(d.final_call||d.actor_call)-1], hints=final&&final.candidates;
- el('planner').hidden=!(final&&final.guidance);
+ el('planner').hidden=!(final&&(final.guidance||final.tasks));
+ if(final&&final.tasks)put('guidance',final.tasks);
  if(final&&final.guidance)put('guidance',final.guidance.join('\\n'));
  el('hints').hidden=!hints;
  if(hints){

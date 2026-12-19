@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from .setup_bench import ROOT
+from .v4 import metrics
 
 
 def handoffs(trace, reference):
@@ -45,7 +46,7 @@ def handoffs(trace, reference):
             for (node, key), (src, field) in ports.items()]
 
 
-def measure(trace, reference):
+def measure(trace, reference, reviews=None):
     details = handoffs(trace, reference)
     events, cfg, calls = trace["events"], trace["config"], trace["calls"]
     row = dict(group=trace["group"], case=trace["case"], seed=trace["seed"], stop=trace["stop"],
@@ -57,7 +58,7 @@ def measure(trace, reference):
                ports=len(details), reviews=0, changed=0, progress=0)
     row["eventual"] = sum(d["eventual"] for d in details)
     row["complete_win"] = int(row["won"] and row["eventual"] == row["ports"])
-    autonomous = cfg.get("profile") == "v3"
+    autonomous = cfg.get("profile") in ("v3", "v4")
     if autonomous:
         row.update(won_by_60=int(row["won"] and len(events)<=60),
                    invalid=sum("error" in c for c in calls), requests=0, accepted_advice=0)
@@ -93,6 +94,10 @@ def measure(trace, reference):
     row["cost"] = row["small_cost"] + row["large_cost"]
     row["gpu_seconds"] = sum(c["seconds"] for c in calls if c.get("backend") != "api")
     row["gpu_cost"] = row["gpu_seconds"] * cfg["gpu_hour_cny"] / 3600
+    if cfg.get("profile") == "v4":
+        records = metrics.extend(row, trace, reference, details)
+        if reviews is not None:
+            reviews.extend(records)
     return row, details
 
 
@@ -110,18 +115,27 @@ def summarize(rows):
                   overall=ratio(result["correct"], result["ports"]),
                   large_rate=ratio(result["large_calls"], result["calls"]),
                   mean_cost=result["cost"] / len(rows), cost_per_win=ratio(result["cost"], result["won"]))
+    if "review_progress" in result:
+        metrics.rates(result, ratio)
     return result
 
 
 def evaluate(folder):
     rows, groups, ports = [], defaultdict(list), {}
+    reviews, tiers, cases = {}, defaultdict(list), defaultdict(list)
     for path in sorted(folder.glob("*/*/*/trace.json")):
         trace = json.loads(path.read_text())
         ref = json.loads((ROOT / "outputs/reference" / (trace["case"] + ".json")).read_text())
-        row, scores = measure(trace, ref)
+        key = str(path.parent.relative_to(folder))
+        records = []
+        row, scores = measure(trace, ref, records)
+        if trace["config"].get("profile") == "v4":
+            reviews[key] = records
+            cases[row["case"], row["group"]].append(row)
+            tiers[ref.get("tier", "development"),row["group"]].append(row)
         rows.append(row)
         groups[row["group"]].append(row)
-        ports[str(path.parent.relative_to(folder))] = scores
+        ports[key] = scores
     if not rows:
         print(f"No finished episodes in {folder}")
         return {}
@@ -130,8 +144,15 @@ def evaluate(folder):
         writer.writeheader()
         writer.writerows(rows)
     totals = {group: summarize(part) for group, part in groups.items()}
-    for name, data in [("summary", totals), ("handoffs", ports)]:
+    reports = dict(summary=totals, handoffs=ports)
+    if reviews:
+        reports.update(reviews=reviews, paired_ports=metrics.paired(ports),
+                       by_case={f"{case}/{group}":summarize(part) for (case,group),part in cases.items()},
+                       tiers={f"{tier}/{group}":summarize(part) for (tier,group),part in tiers.items()})
+    for name, data in reports.items():
         (folder / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    if reviews and len(totals) > 1:
+        metrics.plot_cost(totals, folder)
     for group, s in totals.items():
         print(group, s["won"], "/", s["runs"], "tokens", s["tokens"], "CNY", round(s["cost"], 5),
               "large", s["large_calls"], "/", s["calls"], "MC", s["correct"], "/", s["opportunities"],

@@ -93,7 +93,7 @@ def candidate_hints(book, local, refs, cfg, seed, needs=None):
     nodes = list(local)
     random.Random(seed).shuffle(nodes)
     visible = set(refs)
-    diverse = cfg.get("variant") == "v33"
+    diverse = cfg.get("variant") == "v33" or cfg.get("profile") == "v4"
     rank_cfg = dict(recent=cfg["recent"], grounded=True, options=8, diverse=diverse)
     pools = []
     for node in nodes:
