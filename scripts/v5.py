@@ -10,14 +10,13 @@ from heteromem.v5 import GROUPS
 from scripts.v4.demand import stats
 from scripts.v4.frontier import BASE, run_batch, score
 
-FOLDERS = {"v5": "v5", "reserve": "v5.1-reserve", "follow": "v5.1-follow", "v51": "v5.1"}
+OUT = BASE / "v5.1-follow"
 
 
-def freeze(folder, policy):
+def freeze(folder):
     cfg = yaml.safe_load((ROOT / "configs/v4.yaml").read_text())
     cfg.update(profile="v4", suite="v4b", variant="v5")
-    if policy != "v5":
-        cfg["leader_policy"] = policy
+    cfg["leader_policy"] = "follow"
     zones = json.loads((ROOT / "cases/v4b.json").read_text())
     jobs = [(g, c, s) for s in range(3) for c in zones for g in GROUPS]
     plan = dict(config=cfg, zones=zones, jobs=jobs,
@@ -62,11 +61,10 @@ def main():
     parser.add_argument("stage", choices=("freeze", "local", "large", "score"))
     parser.add_argument("--shard", nargs=2, type=int, default=(0, 1), metavar=("INDEX", "COUNT"))
     parser.add_argument("--gpu-memory-utilization", type=float, default=.72)
-    parser.add_argument("--policy", choices=FOLDERS, default="v5")
     args = parser.parse_args()
-    folder = BASE / FOLDERS[args.policy]
+    folder = OUT
     if args.stage == "freeze":
-        freeze(folder, args.policy)
+        freeze(folder)
         return
     plan = json.loads((folder / "plan.json").read_text())
     if args.stage == "score":
