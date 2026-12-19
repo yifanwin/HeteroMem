@@ -79,7 +79,7 @@ def score(plan, folder):
         writer.writerow(["case", "seed", *wins])
         for c,s in pairs:
             writer.writerow([c,s, *(results[g,c,s] for g in wins)])
-    for group in ("small", "large"):
+    for group in sorted(set(wins) - {"mixed"}):
         a = {(c,s) for c,s in pairs if results["mixed",c,s] == "win"}
         b = {(c,s) for c,s in pairs if results[group,c,s] == "win"}
         comparison[group] = dict(mixed_only=sorted(a-b), other_only=sorted(b-a),
@@ -115,12 +115,16 @@ def main():
     if args.stage == "score":
         score(plan, folder)
         return
+    run_batch(plan, folder, args.stage, args.shard, args.gpu_memory_utilization)
+
+
+def run_batch(plan, folder, stage, shard, utilization, remote_workers=10):
     cfg = plan["config"]
     jobs = []
-    local = args.stage == "local"
-    index, count = args.shard
+    local = stage == "local"
+    index, count = shard
     if not 0 <= index < count:
-        parser.error("Expected 0 <= INDEX < COUNT")
+        raise ValueError("Expected 0 <= INDEX < COUNT")
     pairs = list(dict.fromkeys((c,s) for _,c,s in plan["jobs"]))
     selected = set(pairs[index::count])
     for group, case, seed in plan["jobs"]:
@@ -133,11 +137,11 @@ def main():
             jobs.append((group,case,seed,path))
     if not jobs:
         return
-    workers = min(len(jobs), 48 if local else 10)
+    workers = min(len(jobs), 48 if local else remote_workers)
     remote = ReviewPolicy if local else ChatPolicy
     policies = {"large":remote(cfg["large"], cfg["large_base_url"], cfg["context"])}
     if local:
-        model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], args.gpu_memory_utilization, workers)
+        model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
         policies["small"] = LocalQueue()
     with ThreadPoolExecutor(workers) as pool:
         runs = [pool.submit(run, *job, plan["zones"], cfg, policies) for job in jobs]

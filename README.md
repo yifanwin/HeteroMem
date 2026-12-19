@@ -2,6 +2,40 @@
 
 在 AgentEscapeBench 上运行三个分区角色，比较全小、全大和按需复核。先打开 [六页报告](reports/delivery/v2/HeteroMem.pdf)、[汇报 PPT](reports/delivery/v2/HeteroMem.pptx)、[幻灯片预览](reports/delivery/v2/Slides.pdf) 或 [离线回放](reports/delivery/v2/Replay.html)。[交付记录](reports/delivery/v2/交付记录.md) 列出实际设置、结果与限制。
 
+## V5.1 队长预算与任务执行
+
+[问题定位、改动和离线检查](reports/delivery/v5/预算与任务执行.md)。默认命令仍运行 V5。按下节准备环境和资源。对 `scripts.v5` 的每个阶段都加同一个 `--policy` 参数。只改预算用 `reserve`（目录 `v5.1-reserve`），只改分工用 `follow`（目录 `v5.1-follow`），两者一起用 `v51`（目录 `v5.1`）。
+
+```bash
+out=outputs/qwen4-deepseek/v5.1
+python -m scripts.v5 freeze --policy v51
+python -m scripts.v5 large --policy v51
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m scripts.v5 local --policy v51
+python -m heteromem.audit "$out"
+python -m scripts.v5 score --policy v51
+python scripts/replay.py --v4 "$out"
+```
+
+## V5 队长与区域协作
+
+[五组实验报告](reports/delivery/v5/队长五组对照.md) · [实验清单](outputs/qwen4-deepseek/v5/plan.json) · [逐局成绩](outputs/qwen4-deepseek/v5/episodes.csv) · [团队任务](outputs/qwen4-deepseek/v5/team.csv) · [回放](outputs/qwen4-deepseek/v5/Replay.html)
+
+沿用 V4B 原版自主行动接口、分区和预算。三组队长实验分别为 `small`（Qwen 带 Qwen）、`mixed`（Flash 带 Qwen）、`large`（Flash 带 Flash）。两组对照为 `independent`（Qwen 无队长）和 `expert`（Qwen 配 Flash 单设备复核）。区域模型自行调查、选择参数及提交。队长根据已知证据分工、指定优先区域，计划保留到下次有效更新。每局至多 80 个环境动作、100 次模型调用，其中至多 4 次队长规划或局部复核。
+
+按下文“安装和验证”激活已有环境并设置缓存，使用现有 Qwen4 权重与 Flash 密钥。首次准备 V4B 参考答案用 `python -m heteromem.reference --v4b`。首次创建批次执行 `freeze`，已有清单直接从下一步开始。运行前检查 `nvidia-smi` 和 `free -h`，将 `GPU` 设为空闲卡号。下列本地和远端命令可独立运行，重跑跳过已保存局。
+
+```bash
+out=outputs/qwen4-deepseek/v5
+python -m scripts.v5 freeze
+python -m scripts.v5 large
+CUDA_VISIBLE_DEVICES="${GPU:?set GPU}" python -m scripts.v5 local
+python -m heteromem.audit "$out"
+python -m scripts.v5 score
+python scripts/replay.py --v4 "$out"
+```
+
+三卡运行时在三张空闲卡上分别为 `local` 命令添加 `--shard 0 3`、`--shard 1 3`、`--shard 2 3`，同一关同一排列的四个本地组在同一分片。待所有组结束后再回放和评分。回放中的“队长”标注显示该轮前的规划调用，展开“决策、模型输入与输出”查看原始提示和回复。
+
 ## V4B 按证据调度与独立复核
 
 [配对实验](reports/delivery/v4/按证据调度实验.md) · [三组清单](outputs/qwen4-deepseek/v4b-frontier-v5/plan.json) · [胜负对照](outputs/qwen4-deepseek/v4b-frontier-v5/comparison.json) · [逐局回放](outputs/qwen4-deepseek/v4b-frontier-v5/Replay.html)

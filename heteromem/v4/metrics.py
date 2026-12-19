@@ -258,7 +258,7 @@ def plot_cost(totals, folder):
 
     fig = Figure(figsize=(9, 4.3), layout="constrained")
     ax = fig.subplots()
-    ax.set(title="V4   /   Native wins and remote inference cost", xlabel="Estimated CNY per episode",
+    ax.set(title="Native wins and remote inference cost", xlabel="Estimated CNY per episode",
            ylabel="Native win rate", ylim=(-.04, 1.04))
     ax.yaxis.set_major_formatter(PercentFormatter(1))
     ax.grid(color="#d8e3e8", linewidth=.7)
