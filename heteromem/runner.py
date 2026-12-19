@@ -144,9 +144,8 @@ def main():
     parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS[:3]))
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--cases", nargs="+")
-    parser.add_argument("--profile", choices=("main", "refresh", "grounded", "v2", "v3"), default="main")
-    parser.add_argument("--variant", choices=("a", "b", "c", "d"),
-                        help="V3.1 ablation: scheduling, port hints, both, both plus team review")
+    parser.set_defaults(profile='v3')
+    parser.set_defaults(variant='b')
     parser.add_argument("--paired", action="store_true", help="Zip --cases and --seeds instead of crossing them")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--config", type=Path)
