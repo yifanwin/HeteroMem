@@ -287,7 +287,7 @@ class Episode:
             self.apply(role, action, d)
             # Repeating a rejected proposal or an unchanged result is an idle turn.
             if d.get("repeated") or "event" not in d:
-                attempt = d.get("chosen", self.calls[-1]["raw"])
+                attempt = d.get("chosen", self.calls[d.get("final_call", d["actor_call"])-1]["raw"])
                 if attempt in self.idle[role]:
                     self.waiting.add(role)
                     d["idle"] = True

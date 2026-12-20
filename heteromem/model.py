@@ -155,7 +155,7 @@ class ChatPolicy:
         result, usage, duration, retries = self._chat(prompt, self.max_output or limit, response_format={"type": "json_object"})
         choice = result["choices"][0]
         row = dict(model=self.name, resolved_model=result["model"], backend="api",
-                   prompt=prompt, raw=choice["message"]["content"] or "", seconds=duration,
+                   prompt=prompt, raw=choice["message"].get("content") or "", seconds=duration,
                    input=usage["prompt_tokens"], output=usage["completion_tokens"],
                    finish=choice.get("finish_reason"), retries=retries)
         if self.thinking:

@@ -1,4 +1,6 @@
-# HeteroMem · V5.9
+# HeteroMem · V6
+
+## V5.9 历史实验
 
 同批比较全大（`large`）、全小（`small`）、Flash 复核 Qwen4（`mixed`）、Qwen4 无复核（`independent`）和隐藏 Qwen4 复核建议后重选（`blind`）。V4B 12 关各 3 种排列，每组 36 局，共 180 局。只有原生提交成功才计胜。混合组通关率须严格高于其余四组，并列第一未达标。成本只作次指标。见[实验记录](reports/delivery/v5/V5.9配对实验.md)和[环境配置](reports/docs/实验交接.md#2-环境和模型)。
 
@@ -20,7 +22,7 @@ python -m scripts.v5 score
 python scripts/replay.py --v4 "$out"
 ```
 
-### V6 · Direct global captain (Qwen3-VL-8B + DeepSeek thinking)
+## V6 · Direct global captain (Qwen3-VL-8B + DeepSeek thinking)
 
 V6 uses the 12 V4B rooms with three permutations each (144 total episodes).
 The four arms are large (DeepSeek workers/captain), small (Qwen workers/captain),
@@ -34,7 +36,7 @@ A legal worker submission is executed promptly. An invalid captain selection fal
 back to the original proposal. Qwen openings are replayed from independent
 episodes until the first captain intervention to match initial observations.
 
-Use Python 3.12 and the installed pinned benchmark/reference data. Place or link
+Use Python 3.11 or newer and the installed pinned benchmark/reference data. Place or link
 the cached `Qwen3-VL-8B-Instruct` model under `.models/` and provide
 `DEEPSEEK_API_KEY` (or the existing `.models/.deepseek-key` file).
 The text-only local model uses up to 256 output tokens. Remote calls use
@@ -45,7 +47,11 @@ compared against the provider's actual billing. Completion and available reasoni
 token counts and finish status are retained in each API call.
 
 ```sh
+python -m heteromem.reference --v4b
 python -m scripts.v6 freeze
+python -m scripts.v6 local --shard 0 36 --concurrency 3
+python -m scripts.v6 large --shard 0 36 --concurrency 3
+python -m heteromem.audit outputs/qwen3-8b-deepseek/v6
 python -m scripts.v6 local --concurrency 12
 python -m scripts.v6 large --concurrency 6
 python -m scripts.v6 score

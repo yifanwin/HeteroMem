@@ -43,8 +43,12 @@ def audit_score(plan, folder):
         for call in calls:
             remote = group == "large" or (group == "mixed" and call["review"])
             assert call["model"] == cfg["large" if remote else "small"]
+            assert call["review"] == (call["role"] == "expert")
             if remote:
                 assert call["thinking"] is True
+                assert call["backend"] == "api"
+            else:
+                assert call["backend"] == "vllm"
         reference = json.loads((ROOT/"outputs/reference"/f"{case}.json").read_text())
         rows.append(dict(group=group, case=case, seed=seed, **stats(trace, reference),
                          reviews=len(reviews), direct=sum(d.get("captain_direct", False) for d in trace["decisions"]),
@@ -52,8 +56,12 @@ def audit_score(plan, folder):
                                           for d in trace["decisions"]),
                          invalid_reviews=sum("error" in c for c in reviews),
                          shared_calls=sum(bool(c.get("shared")) for c in calls),
+                         shared_seconds=sum(c["seconds"] for c in calls if c.get("shared")),
+                         review_tokens=sum(c["input"] + c["output"] for c in reviews),
+                         retries=sum(c.get("retries", 0) for c in calls),
                          reasoning_tokens=sum(c.get("reasoning_tokens") or 0 for c in calls),
                          reasoning_reported=sum(c.get("reasoning_tokens") is not None for c in calls),
+                         reasoning_present=sum(bool(c.get("reasoning_present")) for c in calls),
                          truncated=sum(c.get("finish") == "length" for c in calls)))
     with (folder/"team.csv").open("w") as f:
         writer = csv.DictWriter(f, fieldnames=rows[0])

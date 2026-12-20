@@ -10,8 +10,10 @@ from heteromem.environment import Room
 from heteromem.model import ChatPolicy
 from heteromem.setup_bench import ROOT
 from heteromem.v3.protocol import Action
-from heteromem.v4 import captain
+from heteromem.v4 import captain, numbered
 from heteromem.v4.episode import Episode
+from scripts.batch import run
+from scripts.v5 import check_openings
 from scripts.v6 import freeze
 
 CASE = "420a410f"
@@ -35,7 +37,7 @@ class TestV6(unittest.TestCase):
             plan = json.loads((path/"plan.json").read_text())
         self.cfg = plan["config"]
         self.assertEqual(len(plan["jobs"]), 144)
-        self.assertEqual(self.cfg["max_reviews"], 8)
+        self.assertEqual((self.cfg["max_steps"], self.cfg["max_calls"], self.cfg["max_reviews"]), (80, 100, 8))
         self.assertEqual(self.cfg["remote_max_output"], 4096)
         self.assertEqual(self.cfg["max_output"], 256)
         self.assertEqual(self.cfg["small"], "Qwen3-VL-8B-Instruct")
@@ -81,6 +83,65 @@ class TestV6(unittest.TestCase):
         self.assertTrue(any(c["review"] for c in trace["calls"]))
         verify(json.loads(json.dumps(trace)), ZONES)
 
+    def test_blocked_request_reserve_and_submission(self):
+        ep = self.episode()
+        ep.waiting = {"B", "C"}
+        ep.reviewed = ["initial_orientation"] * 6
+        ep.captain_last = len(ep.decisions)
+        d = dict(role="A")
+        request = Action("request_evidence", "supplier", target_agent="B", needed_field="out")
+        self.assertEqual(captain.reason(ep, request, d), "blocked")
+        self.assertEqual(captain.reason(ep, Action("submit_answer", ep.room.goal), d), "")
+        ep.waiting.clear()
+        ep.decisions = [{"invalid":"bad proposal"} for _ in range(5)]
+        self.assertEqual(captain.reason(ep, None, d), "")
+        ep.calls = [None] * 60
+        self.assertEqual(captain.reason(ep, None, d), "repeated_invalid")
+
+    def test_bounded_global_menu_has_only_current_legal_moves(self):
+        ep = self.episode()
+        proposal = ep.call("A")
+        d = dict(role="A", retrieved=ep.calls[-1]["retrieved"])
+        for role in "ABC":
+            for index in range(40):
+                node = f"observed-{role}-{index}"
+                ep.room.visible[role][node] = {"description":"Observed clue " * 100}
+                ep.since[role][node] = "initial"
+        prompt, choices, refs, _ = captain.view(ep, proposal, d, "initial_orientation")
+        self.assertLessEqual(sum(len(m["content"]) for m in prompt), 6600)
+        self.assertEqual({role for role, _ in choices}, {r for r in "ABC" if ep.room.visible[r]})
+        self.assertIn(("A", proposal), choices)
+        for role, move in choices:
+            self.assertIn(move.action, captain.EXECUTABLE)
+            self.assertTrue(captain.legal(ep, role, move, refs))
+            self.assertTrue(set(move.arguments.values()) <= set(refs))
+        for role in "ABC":
+            view, moves = numbered.view(ep, role)
+            self.assertLessEqual(sum(len(m["content"]) for m in view.messages), 6600)
+            self.assertTrue(all(set(move.arguments.values()) <= set(view.refs) for move in moves))
+
+    def test_invalid_worker_and_invalid_captain_preserve_worker_error(self):
+        ep = self.episode(pick=1000)
+        ep.actor.pick = 1000
+        self.assertIsNone(ep.call("A"))
+        error = ep.calls[-1]["error"]
+        d = dict(role="A", node="", actor_call=1, retrieved=ep.calls[-1]["retrieved"])
+        with patch.object(captain, "reason", return_value="blocked"):
+            self.assertIsNone(ep.review(None, d))
+        ep.apply("A", None, d)
+        self.assertEqual(d["invalid"], error)
+        self.assertEqual(d["final_call"], 1)
+
+    def test_paired_openings(self):
+        cfg = dict(self.cfg, max_calls=12, max_steps=10)
+        policies = {"small":Model(cfg["small"]), "large":Model(cfg["large"])}
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            for group in ("independent", "small", "mixed"):
+                path = folder/group/CASE/"0"/"trace.json"
+                run(group, CASE, 0, path, {CASE:ZONES}, cfg, policies)
+            check_openings(folder, [(CASE,0)])
+
     def test_remote_reasoning_limit_and_usage(self):
         with patch.dict("os.environ", {"DEEPSEEK_API_KEY":"test"}):
             remote = ChatPolicy("deepseek-flash", "https://example.invalid", 4096,
@@ -98,3 +159,11 @@ class TestV6(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], 4096)
         self.assertEqual(call["reasoning_tokens"], 150)
         self.assertEqual(call["output"], 200)
+        # An exhausted reasoning budget may omit visible content. Keep the failed call for fallback.
+        result = json.loads(response.read.return_value)
+        result["choices"][0] = dict(message=dict(reasoning_content="private"), finish_reason="length")
+        response.read.return_value = json.dumps(result).encode()
+        with patch("heteromem.model.urlopen", return_value=response):
+            call = remote.generate([], 256)
+        self.assertEqual(call["raw"], "")
+        self.assertEqual(call["finish"], "length")

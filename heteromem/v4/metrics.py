@@ -68,7 +68,8 @@ def review_metrics(row, trace, reference, progress):
         row["review_"+stage] += 1
         before, after = calls[d["actor_call"]-1].get("action"), d.get("chosen")
         suggestion = expert.get("action")
-        actionable = bool(suggestion and suggestion["action"] in ("use_item","tool_call","submit_answer"))
+        actionable = bool(suggestion and (suggestion["action"] in ("use_item","tool_call","submit_answer")
+                                         or (d.get("captain_direct") and suggestion["action"] == "investigate")))
         adopted = bool(actionable and suggestion == after)
         row["recommendations"] += actionable
         row["missing_advice"] += (suggestion or {}).get("action") == "missing"

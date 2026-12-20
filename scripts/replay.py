@@ -98,7 +98,7 @@ function timeline(row){
 function add(c){el('list').add(new Option(c.name,cases.indexOf(c)))}
 function load(k){
  const c=cases[k];t=timeline(c.row);el('list').value=k;el('range').max=t.events.length;
- put('meta',[t.case,t.config.variant==='v5'?(t.config.leader_version||'V5')+' · '+t.group:t.config.variant||t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
+ put('meta',[t.case,['v5','v6'].includes(t.config.variant)?(t.config.leader_version||t.config.variant)+' · '+t.group:t.config.variant||t.group,'排列 '+t.seed,stop[t.stop],t.calls.length+' 次调用'].join('  /  '));
  el('events').replaceChildren();
  t.events.forEach((e,j)=>{
  const b=document.createElement('button'); b.onclick=()=>draw(j);
@@ -137,7 +137,7 @@ function draw(j){
  }
  if(d&&d.turn!==undefined){
    const tag=d.captain_direct?'队长直接执行 '+d.trigger:d.team_review?'团队重规划 '+d.trigger:d.restart?'停滞恢复':d.recovery?'重新选择任务':d.cycle?'循环请求':'';
-   put('votes',(tag?tag+' · ':'')+c.role+' 区 '+c.model+' 初选 '+c.raw+(r?' → '+r.model+(d.captain_direct?' 直接执行 ':' 复核 ')+r.raw+' → '+d.role+(d.captain_direct?' 区执行':' 区决定 '+t.calls[d.final_call-1].raw):''));
+   put('votes',(tag?tag+' · ':'')+c.role+' 区 '+c.model+' 初选 '+c.raw+(r?' → '+r.model+(d.captain_direct?' 直接执行 ':' 复核 ')+r.raw+' → '+d.role+(d.captain_direct?' 区执行':' 区决定 '+(t.calls[(d.final_call||d.actor_call)-1].raw)):''));
  }else put('votes',!d?'按公开协议执行，无额外模型调用':('初选 '+c.token+'  ·  '+c.model+(r?'   →   复核 '+r.token+'  ·  '+r.model+'   /   '+d.trigger:'   ·   未复核')+(d&&d.suppressed?'   /   '+d.suppressed:'')));
  if(d&&t.messages){
    const comm=t.messages.filter(m=>m.turn===i+1||(d.inbox||[]).includes(m.id));

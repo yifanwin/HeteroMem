@@ -92,6 +92,70 @@ def view(ep, role, advice=""):
     for event in book.events[-4:]:
         lines.append(f"{event['id']} {event['node']} {event['refs']} " +
                      compact(event["error"] or event["published"], 80))
+    worker = RANKED_WORKER if ep.selective else WORKER
+    if ep.paired_review:
+        worker = FOCUSED_WORKER if ep.focused else WORKER_REVIEW
+    if ep.cfg.get("variant") == "v6":
+        # Keep every displayed option and all its argument references together, then
+        # admit extra observation lines only within the prompt budget.
+        limit = min(6600, ep.cfg["context"] * 2) - len(worker)
+        while True:
+            candidates, menu = format_menu(moves)
+            shown = list(dict.fromkeys(r for a in moves for r in a.arguments.values()))
+            facts = [fact_with_lineage(book, ref) for ref in shown]
+            required = [lines[0], "Evidence:"] + facts + menu
+            space = limit - sum(len(line) + 1 for line in required)
+            if space >= 800 or len(moves) <= 1:
+                break
+            moves.pop()
+        selected = [lines[0]]
+        for line in lines[1:]:
+            if len(line) + 1 <= space:
+                selected.append(line)
+                space -= len(line) + 1
+        lines = selected + ["Evidence:"] + facts
+        for ref in refs:
+            if ref in shown:
+                continue
+            line = fact_line(book, ref)
+            if len(line) + 1 <= space:
+                lines.append(line)
+                shown.append(ref)
+                space -= len(line) + 1
+        return View(chat(worker, lines + menu), shown, tasks, candidates, assignment_ready=available), moves
+    candidates, menu = format_menu(moves)
+    # Always show the origin of every ID in a choice before filling spare space.
+    pinned = dict.fromkeys(r for a in moves for r in a.arguments.values())
+    if role in ep.returned:
+        node, port, ref = ep.returned[role]
+        if not book.blocked(node, port, ref):
+            pinned[ref] = None
+            lines.append(f"Supplier returned {ref} for {node}.{port}. Check the source before reuse.")
+    shown = list(pinned)
+    lines.append("Evidence:")
+    lines.extend(fact_with_lineage(book, ref) for ref in shown)
+    space = 6600 - sum(len(s)+1 for s in lines + menu)
+    for ref in refs:
+        if ref in pinned:
+            continue
+        line = fact_line(book, ref)
+        if len(line) < space:
+            lines.append(line)
+            shown.append(ref)
+            space -= len(line)+1
+    return View(chat(worker, lines + menu), shown, tasks, candidates, assignment_ready=available), moves
+
+
+
+def fact_with_lineage(book, ref):
+    line = fact_line(book, ref)
+    if book.lineage.get(ref):
+        event = book.events[int(ref.split(".")[0][1:]) - 1]
+        line += " via " + compact(event["refs"], 90)
+    return line
+
+
+def format_menu(moves):
     candidates = {}
     menu = ["Current choices (numbers change each turn):"]
     for index, move in enumerate(moves, 1):
@@ -106,35 +170,7 @@ def view(ep, role, advice=""):
         menu.append(f"{index}. {move.action} {move.node_id} {detail}")
     if not moves:
         menu.append("No suggestions. Wait or send a full legal action.")
-    # Always show the origin of every ID in a choice before filling spare space.
-    pinned = dict.fromkeys(r for a in moves for r in a.arguments.values())
-    if role in ep.returned:
-        node, port, ref = ep.returned[role]
-        if not book.blocked(node, port, ref):
-            pinned[ref] = None
-            lines.append(f"Supplier returned {ref} for {node}.{port}. Check the source before reuse.")
-    shown = list(pinned)
-    lines.append("Evidence:")
-    for ref in shown:
-        line = fact_line(book, ref)
-        if book.lineage.get(ref):
-            event = book.events[int(ref.split(".")[0][1:]) - 1]
-            line += " via " + compact(event["refs"], 90)
-        lines.append(line)
-    space = 6600 - sum(len(s)+1 for s in lines + menu)
-    for ref in refs:
-        if ref in pinned:
-            continue
-        line = fact_line(book, ref)
-        if len(line) < space:
-            lines.append(line)
-            shown.append(ref)
-            space -= len(line)+1
-    worker = RANKED_WORKER if ep.selective else WORKER
-    if ep.paired_review:
-        worker = FOCUSED_WORKER if ep.focused else WORKER_REVIEW
-    return View(chat(worker, lines + menu), shown, tasks, candidates, assignment_ready=available), moves
-
+    return candidates, menu
 
 def conflict(ep, proposal, role):
     """Identify conflicting evidence or two consecutive rejections."""

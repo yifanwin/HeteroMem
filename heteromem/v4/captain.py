@@ -8,7 +8,8 @@ from . import numbered
 from .context import chat, encode, fact_line
 from .tasks import validate
 
-SYSTEM = """You are the team captain of A/B/C. Choose ONE numbered action to execute directly at the named station, using shared observed clues, evidence origins and failures. Look across stations for dependencies and missing supplier outputs. Failed inputs and conflicting evidence need a different approach. You can keep the worker's proposal or override it with any listed action. The team resumes autonomous work immediately after this action. Return only JSON {"choice": NUMBER}. The numbers change each intervention."""
+SYSTEM = """You are the team captain of A/B/C. Choose ONE numbered environment action to execute directly at the named station, using shared observed clues, evidence origins and failures. Look across stations for dependencies and missing supplier outputs. Failed inputs and conflicting evidence need a different approach. Submit a fresh goal output promptly. You may keep a listed worker proposal or override it with any listed action. The team resumes autonomous work immediately after this action. Return only JSON {"choice": NUMBER}. The numbers change each intervention."""
+EXECUTABLE = ("investigate", "tool_call", "use_item", "submit_answer")
 
 
 def reason(ep, proposal, d):
@@ -17,8 +18,9 @@ def reason(ep, proposal, d):
     if proposal and proposal.action == "submit_answer":
         return ""
     since = len(ep.decisions) - ep.captain_last
-    blocked = all(r in ep.waiting or not ep.room.visible[r] or
-                  (r == d["role"] and (proposal is None or proposal.action == "wait")) for r in ROLES)
+    # Requests as well as waits and invalid actions can leave the last active worker waiting.
+    blocked = d.get("restart", False) or all(r in ep.waiting or not ep.room.visible[r] or
+                  (r == d["role"] and (proposal is None or proposal.action not in EXECUTABLE)) for r in ROLES)
     recent = ep.decisions[-5:-1]
     failures = sum(bool(x.get("invalid") or x.get("repeated") or
                         ("event" in x and ep.book.events[x["after"]]["error"])) for x in recent)
@@ -27,8 +29,9 @@ def reason(ep, proposal, d):
     urgent = blocked or (proposal is None and failures >= 1) or failures >= 3
     if not blocked and since < (2 if urgent else 5):
         return ""
-    if len(ep.reviewed) >= ep.cfg["max_reviews"] - 2 and not urgent:
-        if len(ep.book.events) < 40 and len(ep.calls) < 60:
+    # Preserve the last two interventions until late unless the team would otherwise block.
+    if len(ep.reviewed) >= ep.cfg["max_reviews"] - 2 and not blocked:
+        if len(ep.book.events) < ep.cfg["max_steps"] // 2 and len(ep.calls) < ep.cfg["max_calls"] * 3 // 5:
             return ""
     if blocked:
         return "blocked"
@@ -56,50 +59,68 @@ def view(ep, proposal, d, trigger):
              f"{ep.cfg['max_steps']-len(book.events)}/{ep.cfg['max_calls']-len(ep.calls)}/"
              f"{ep.cfg['max_reviews']-len(ep.reviewed)}.",
              f"Worker {d['role']} proposed {encode(asdict(proposal)) if proposal else 'invalid'}."]
-    lines.extend(f"{senders} need {owner}/{node}.{field}" for (owner,node,field),senders in ep.requests.items())
+    lines.extend(f"Station {r}" + (" (waiting)" if r in ep.waiting else "") for r in ROLES)
     public = {v:f"P{i}" for i,v in enumerate(ep.room.public)}
-    stations, tasks = {}, []
+    stations, interfaces, tasks = {}, {}, []
     for role in ROLES:
         local, moves = numbered.view(ep, role)
         tasks.extend(dict(asdict(t), inputs=list(t.inputs), outputs=list(t.outputs), role=role) for t in local.tasks)
-        stations[role] = [m for m in moves if m.action != "wait" and legal(ep, role, m, local.refs)]
-        lines.append(f"Station {role}" + (" (waiting)" if role in ep.waiting else ""))
+        stations[role] = [m for m in moves if m.action in EXECUTABLE and legal(ep, role, m, local.refs)]
         for node, info in sorted(ep.room.visible[role].items()):
             text = (interface_line(node, book.interfaces[node], public) if node in book.interfaces
                     else f"NEW {node}: {info.get('description','')}")
-            lines.append(compact(text, 140))
-    for e in book.events[-5:]:
-        lines.append(f"{e['id']} {e['role']} {e['node']} {compact(e['refs'], 100)} "
-                     + compact(e["error"] or e["published"], 85))
-    choices, shown, menu, facts = [], [], [], []
-    if proposal and proposal.action != "wait" and proposal not in stations[d["role"]]:
-        stations[d["role"]].insert(0, proposal)
-    # Round robin preserves representation of every station. Never show a choice without its evidence.
+            interfaces[role, node] = f"{role}: {compact(text, 140)}"
+    # A complete legal worker action might not be in the ranked menu. Keep it eligible.
+    if proposal and proposal.action in EXECUTABLE:
+        options = stations[d["role"]]
+        if proposal in options:
+            options.remove(proposal)
+        options.insert(0, proposal)
+    choices, shown, menu, facts, devices = [], [], [], [], []
+    limit = min(6600, ep.cfg["context"] * 2) - len(SYSTEM)
+    lines += ["Current global choices:", "Shared evidence:", "Observed devices and dependencies:"]
+    used = sum(len(line) + 1 for line in lines)
+    lines = lines[:-3]
+    # Round robin represents each station. Admit a choice together with every referenced fact and its interface.
     for index in range(max(map(len, stations.values()))):
         for role, moves in stations.items():
             if index >= len(moves):
                 continue
             action = moves[index]
-            refs = [r for r in action.arguments.values() if r not in shown]
-            new_facts = [fact_line(book, r) for r in dict.fromkeys(refs)]
-            detail = encode(action.arguments) if action.arguments else (
-                f"from {action.target_agent} for {action.needed_field}" if action.action == "request_evidence" else "")
+            refs = [r for r in dict.fromkeys(action.arguments.values()) if r not in shown]
+            new_facts = [numbered.fact_with_lineage(book, r) for r in refs]
+            interface = interfaces[role, action.node_id]
+            new_devices = [interface] if interface not in devices else []
+            detail = encode(action.arguments) if action.arguments else ""
             entry = f"{len(choices)+1}. {role} {action.action} {action.node_id} {detail}"
-            if len("\n".join(lines + menu + facts + [entry] + new_facts)) > 6600 and index > 0:
+            needed = sum(len(line) + 1 for line in [entry] + new_facts + new_devices)
+            if used + needed > limit - (900 if index > 0 else 0):
                 continue
             choices.append((role, action))
             menu.append(entry)
-            shown.extend(dict.fromkeys(refs))
+            shown.extend(refs)
             facts.extend(new_facts)
+            devices.extend(new_devices)
+            used += needed
+    # Fill only spare space with requests, other visible interfaces, recent failures and unpinned facts.
+    context = [f"{senders} need {owner}/{node}.{field}" for (owner,node,field),senders in ep.requests.items()]
+    context += [f"{e['id']} {e['role']} {e['node']} {compact(e['refs'], 100)} "
+                + compact(e["error"] or e["published"], 85) for e in book.events[-5:]]
+    context += [line for line in interfaces.values() if line not in devices]
+    for line in context:
+        if used + len(line) + 1 <= limit:
+            devices.append(line)
+            used += len(line) + 1
     for ref in reversed(book.facts):
         if ref in shown or book.withdrawn(ref):
             continue
         line = fact_line(book, ref)
-        if len("\n".join(lines + menu + facts + [line])) > 6600:
-            continue
-        shown.append(ref)
-        facts.append(line)
-    return chat(SYSTEM, lines + ["Current global choices:"] + menu + ["Shared evidence:"] + facts), choices, shown, tasks
+        if used + len(line) + 1 <= limit:
+            shown.append(ref)
+            facts.append(line)
+            used += len(line) + 1
+    return chat(SYSTEM, lines + ["Current global choices:"] + menu + ["Shared evidence:"] + facts +
+                ["Observed devices and dependencies:"] + devices), choices, shown, tasks
 
 
 def legal(ep, role, move, refs):
@@ -135,6 +156,8 @@ def review(ep, proposal, d):
         if not 1 <= index <= len(choices):
             raise ValueError("Choice outside current global menu.")
         role, move = choices[index-1]
+        if move.action not in EXECUTABLE:
+            raise ValueError("Captain must choose an executable environment action.")
         validate(move, role, ep.room, ep.book, refs)
     except ValueError as exc:
         result["error"] = str(exc)[:160]
