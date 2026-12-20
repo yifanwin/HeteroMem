@@ -23,7 +23,7 @@ WORKER_REVIEW = """Select one local action. Return only {"choice":1} for the ran
 Choose the first option for routine discovery, clear inputs, waiting and immediate submission of new goal outputs. Only deviate when concrete source clues, an earlier rejection or a review justify it. Review advice applies to this turn alone. You decide.
 You can also send a complete local action JSON using displayed evidence IDs."""
 
-FOCUSED_WORKER = """Choose one listed action for this station. Return only {"choice":1} for the ranked default or another listed integer. No explanation.
+FOCUSED_WORKER = """Choose one listed action for this station. Return only JSON {"choice":1} for the ranked default or another listed integer. No explanation.
 The first option already prioritizes fresh goals, discovery and dependencies. Prefer it. Rejected values have been filtered. Change only for a specific source mismatch, requested evidence, or a supported review. Verify returned evidence against the indicated input. Never select 0."""
 
 REVIEWER = """Compare two local actions using inspected interfaces, evidence provenance and prior failures. Prefer the supported upstream source over a speculative recombination. A successful calculation alone does not confirm its inputs. Decide only this turn. Return JSON with integer "choice" from the two listed numbers and a short "reason" citing the decisive clue."""

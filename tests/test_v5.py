@@ -42,6 +42,12 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_focused_worker_explicitly_requests_json_for_structured_output(self):
+        for group in ("large", "small", "mixed", "independent", "blind"):
+            ep = episode(group, leader_version="v5.8")
+            view, _ = numbered.view(ep, "A")
+            self.assertIn("JSON", view.messages[0]["content"])
+
     def test_focused_review_maps_supplier_and_returns_only_requested_output(self):
         case = "031b58b6"
         zones = json.loads((ROOT / "cases/v4b.json").read_text())[case]
