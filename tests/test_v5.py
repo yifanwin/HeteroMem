@@ -11,7 +11,7 @@ from heteromem.audit import verify
 from heteromem.environment import Room
 from heteromem.setup_bench import ROOT
 from heteromem.v3.protocol import Action
-from heteromem.v4 import numbered
+from heteromem.v4 import coordination, numbered
 from heteromem.v4.context import actor_view
 from heteromem.v4.episode import Episode
 from heteromem.v5 import GROUPS
@@ -42,6 +42,56 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_early_review_shares_proposal_and_leaves_final_choice_local(self):
+        case = "a267e7bf"
+        zones = json.loads((ROOT / "cases/v4b.json").read_text())[case]
+        cfg = dict(CFG, leader_version="v5.9", max_calls=3)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for group in ("independent", "mixed", "blind", "small", "large"):
+                path = folder / group / case / "0" / "trace.json"
+                replies = [dict(choice=4), dict(choice=2, reason="review note"), dict(choice=1)]
+                policies = {s:Sequence(s, replies) for s in ("small", "large")}
+                if group == "mixed":
+                    policies["large"] = Sequence("large", replies[1:])
+                    policies["small"] = Sequence("small", replies[2:])
+                elif group in ("small", "blind"):
+                    policies["small"] = Sequence("small", replies[1:])
+                run(group, case, 0, path, {case: zones}, cfg, policies)
+                t = json.loads(path.read_text())
+                verify(t, zones)
+                if group == "independent":
+                    self.assertFalse(t["decisions"][0]["review"])
+                    continue
+                d = t["decisions"][0]
+                actor, review, final = t["calls"]
+                self.assertEqual(d["trigger"], "early_discovery")
+                self.assertEqual(d["review_choices"], [1, 2, 3, 4, 5])
+                self.assertEqual(review["retrieved"], actor["retrieved"])
+                self.assertIn(actor["prompt"][1]["content"], review["prompt"][1]["content"])
+                self.assertEqual("review note" in final["prompt"][1]["content"], group != "blind")
+                self.assertEqual(d["chosen"], final["action"])
+                self.assertNotEqual(d["chosen"], actor["action"])
+                self.assertNotEqual(d["chosen"], review.get("action"))
+            check_openings(folder, [(case, 0)])
+            self.assertEqual(sum(r["early_reviews"] for r in team_scores(folder)), 4)
+
+    def test_early_review_requires_a_live_tradeoff_and_reserves_later_reviews(self):
+        ep = episode(leader_version="v5.9")
+        operation = Action("tool_call", "local")
+        request = Action("request_evidence", "source", target_agent="B", needed_field="output")
+        ep.moves = [operation, request]
+        self.assertTrue(coordination.early_conflict(ep, request))
+        self.assertFalse(coordination.early_conflict(ep, operation))
+        ep.moves[0] = Action("submit_answer", "goal")
+        self.assertFalse(coordination.early_conflict(ep, request))
+        ep.moves[0] = Action("investigate", "new")
+        ep.book.events = [{}]*20
+        self.assertFalse(coordination.early_conflict(ep, request))
+        ep.book.events.clear()
+        ep.reviewed = [("early_discovery", "B"), ("early_request", "C")]
+        self.assertFalse(coordination.early_conflict(ep, request))
+
     def test_focused_worker_explicitly_requests_json_for_structured_output(self):
         for group in ("large", "small", "mixed", "independent", "blind"):
             ep = episode(group, leader_version="v5.8")

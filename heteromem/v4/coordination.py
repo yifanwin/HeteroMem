@@ -18,6 +18,10 @@ Prefer the ranked local default when its source and inputs agree with the clues.
 FOCUSED_REVIEWER = """Choose one listed review number. Return only JSON with integer "choice" and a short "reason" citing a source or feedback.
 Preserve the ranked default when supported. Compare the origins of disputed inputs. A past rejection of a different value is not evidence against the default. If a required source is missing or unreliable, prefer a listed supplier that can produce the needed field from better inputs. Its worker will decide whether to act. A successful computation alone does not validate its inputs."""
 
+EARLY_REVIEWER = """Review the next local decision before exploration is complete. Return JSON with integer "choice" from the current menu and a reason of at most twelve words.
+Prefer investigating new devices before speculative work. Check for a visible clue that identifies a more useful source or unlock. Request evidence only when a specific missing field blocks progress and there is no useful local task. If the evidence does not distinguish the choices, prefer the ranked default. The worker makes the final choice."""
+EARLY_REASONS = ("early_discovery", "early_request")
+
 
 @dataclass(frozen=True)
 class Option:
@@ -91,7 +95,34 @@ def focused_options(ep, role, proposal, other):
     return options
 
 
+def early_challenge(ep, proposal, d):
+    """Reuse this worker's exact local menu and observations."""
+    role = d["role"]
+    reason = "early_request" if proposal.action == "request_evidence" else "early_discovery"
+    worker = ep.calls[d["actor_call"]-1]
+    ep.review_options = [Option(role, i, move) for i, move in enumerate(ep.moves, 1)]
+    d["review_choices"] = [o.number for o in ep.review_options]
+    d["peer_choices"] = []
+    pick = ep.moves.index(proposal)+1
+    lines = [f"Worker pick {pick}. Ranked default 1.", worker["prompt"][1]["content"]]
+    return Question(reason, proposal.node_id, worker["retrieved"], (reason, role)), chat(EARLY_REVIEWER, lines)
+
+
+def early_conflict(ep, proposal):
+    if not proposal or proposal not in ep.moves or proposal == ep.moves[0]:
+        return False
+    if len(ep.book.events) >= ep.cfg["max_steps"] // 4:
+        return False
+    if sum(key[0] in EARLY_REASONS for key in ep.reviewed) >= 2:
+        return False
+    default = ep.moves[0].action
+    return default == "investigate" or (
+        proposal.action == "request_evidence" and default in ("tool_call", "use_item"))
+
+
 def challenge(ep, proposal, d):
+    if ep.early_review and early_conflict(ep, proposal):
+        return early_challenge(ep, proposal, d)
     role = d["role"]
     problem = numbered.conflict(ep, proposal, role)
     if not problem:

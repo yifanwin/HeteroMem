@@ -23,7 +23,8 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
-        self.focused = self.v5 and cfg.get("leader_version") == "v5.8"
+        self.early_review = self.v5 and cfg.get("leader_version") == "v5.9"
+        self.focused = self.early_review or (self.v5 and cfg.get("leader_version") == "v5.8")
         self.coordinated = self.focused or (self.v5 and cfg.get("leader_version") == "v5.7")
         self.returned = {}
         self.paired_review = self.coordinated or (self.v5 and cfg.get("leader_version") == "v5.6")
