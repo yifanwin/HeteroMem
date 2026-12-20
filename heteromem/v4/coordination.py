@@ -1,9 +1,10 @@
-"""V5.7 review of local alternatives and evidence suppliers visible to the team."""
+"""Review local alternatives and evidence suppliers visible to the team."""
 from dataclasses import dataclass
 import json
 
 from ..environment import ROLES
 from ..v3.context import compact, interface_line
+from ..v3.dependencies import output_fields, supported_chain
 from ..v3.protocol import Action
 from . import numbered
 from .context import chat, encode, fact_line
@@ -14,12 +15,17 @@ from .review import Question
 REVIEWER = """Review one decision using only the listed observations. Return JSON with an integer "choice" and one short "reason".
 Prefer the ranked local default when its source and inputs agree with the clues. After repeated failures, check if a needed upstream value is missing or speculative. You may defer the current operation by recommending a supplier's next move. Choose a peer only when its observation would help unblock the local station. The selected worker makes the final decision."""
 
+FOCUSED_REVIEWER = """Choose one listed review number. Return only JSON with integer "choice" and a short "reason" citing a source or feedback.
+Preserve the ranked default when supported. Compare the origins of disputed inputs. A past rejection of a different value is not evidence against the default. If a required source is missing or unreliable, prefer a listed supplier that can produce the needed field from better inputs. Its worker will decide whether to act. A successful computation alone does not validate its inputs."""
+
 
 @dataclass(frozen=True)
 class Option:
     role: str
     number: int
     move: Action
+    port: str = ""
+    output: str = ""
 
 
 def alternatives(ep, role, proposal, previous):
@@ -42,19 +48,66 @@ def alternatives(ep, role, proposal, previous):
     return options
 
 
+def focused_options(ep, role, proposal, other):
+    """Keep the V5.6 pair. Each extra option must supply an unresolved input."""
+    options = [Option(role, i, m) for i, m in enumerate(ep.moves, 1) if m in (proposal, other)]
+    book, node = ep.book, proposal.node_id
+    info = book.interfaces[node]
+    named = suppliers(book, node)
+    needs = {}
+    for p in info.get("inputs") or info.get("required_inputs", []):
+        port = p["name"]
+        if port not in proposal.arguments or "init_value" in p or (node, port) in book.accepted:
+            continue
+        current = book.facts[proposal.arguments[port]]
+        link = p.get("upstream_from")
+        sources = {link.rsplit(".", 1)[0]} if link else named or {current.node}
+        for src in sorted(sources):
+            if src == node or src not in book.interfaces:
+                continue
+            for field in book.interfaces[src].get("outputs", []):
+                output = field["name"]
+                if link and link != f"{src}.{output}":
+                    continue
+                if not link and p["type"] != field["type"]:
+                    continue
+                if any(f.node == src and f.port == output and not book.blocked(node, port, ref)
+                       and supported_chain(book, ref) for ref, f in book.facts.items()):
+                    continue
+                needs.setdefault(src, []).append((port, output))
+    for peer in ROLES:
+        if peer == role or not needs.keys() & ep.room.visible[peer].keys():
+            continue
+        _, moves = numbered.view(ep, peer)
+        for i, move in enumerate(moves, 1):
+            src = move.node_id
+            if src not in needs or move.action not in ("tool_call", "use_item"):
+                continue
+            fields = output_fields(src, book.interfaces[src], list(move.arguments))
+            match = next(((p, out) for p, out in needs[src] if out in fields), None)
+            if match:
+                options.append(Option(peer, i, move, *match))
+                break
+    return options
+
+
 def challenge(ep, proposal, d):
     role = d["role"]
     problem = numbered.conflict(ep, proposal, role)
     if not problem:
         return
-    reason, previous, _ = problem
-    options = alternatives(ep, role, proposal, previous)
+    reason, previous, other = problem
+    if ep.focused:
+        options = focused_options(ep, role, proposal, other)
+    else:
+        options = alternatives(ep, role, proposal, previous)
     if len(options) < 2:
         return
     ep.review_options = options
-    d["review_choices"] = list(range(1, len(ep.moves)+1))
+    d["review_choices"] = [o.number for o in options if o.role == role]
     d["peer_choices"] = [[i, o.role, o.number] for i, o in enumerate(options, 1) if o.role != role]
-    lines = [f"Station {role}. Goal {ep.room.goal}. Trigger {reason}. Worker pick {ep.moves.index(proposal)+1}."]
+    pick = next(i for i, o in enumerate(options, 1) if o.role == role and o.move == proposal)
+    lines = [f"Station {role}. Goal {ep.room.goal}. Trigger {reason}. Worker pick {pick}."]
     public = {v:f"P{i}" for i,v in enumerate(ep.room.public)}
     for e in previous:
         lines.append(f"{e['id']} {proposal.node_id} {e['refs']} " + compact(e["error"] or e["published"], 100))
@@ -64,6 +117,10 @@ def challenge(ep, proposal, d):
         detail = encode(move.arguments)
         if move.action == "request_evidence":
             detail = f"{move.target_agent}/{move.needed_field}"
+        if option.port:
+            detail += f" -> {move.node_id}.{option.output} for {proposal.node_id}.{option.port}"
+        elif ep.focused and option.number == 1:
+            detail += " [ranked default]"
         lines.append(f"{i}. {option.role} {move.action} {move.node_id} {detail}")
         refs.update(dict.fromkeys(move.arguments.values()))
     for node in dict.fromkeys(o.move.node_id for o in options):
@@ -77,7 +134,7 @@ def challenge(ep, proposal, d):
     # Reconsider a device after its upstream choices change, not every rejected permutation.
     sources = tuple((o.role, o.move) for o in options if o.role != role or o.move.action == "request_evidence")
     key = (reason, proposal.node_id, sources)
-    return Question(reason, proposal.node_id, list(refs), key), chat(REVIEWER, lines)
+    return Question(reason, proposal.node_id, list(refs), key), chat(FOCUSED_REVIEWER if ep.focused else REVIEWER, lines)
 
 
 def recommendation(raw, options):

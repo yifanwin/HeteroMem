@@ -8,7 +8,7 @@ import yaml
 from heteromem.setup_bench import ROOT
 from .batch import run_batch, score, stats
 
-VERSION = "v5.7"
+VERSION = "v5.8"
 OUT = ROOT / "outputs/qwen4-deepseek" / VERSION
 
 
@@ -43,7 +43,7 @@ def check_openings(folder, pairs):
         local = [json.loads((folder/group/case/str(seed)/"trace.json").read_text())
                  for group in ("independent", "small", "mixed")]
         base = local[0]
-        if base["config"].get("leader_version") == "v5.7":
+        if base["config"].get("leader_version") in ("v5.7", "v5.8"):
             local.append(json.loads((folder/"blind"/case/str(seed)/"trace.json").read_text()))
         starts = []
         for t in local[1:]:
@@ -85,6 +85,7 @@ def team_scores(folder):
                          reviews=len(reviews), valid_reviews=sum("action" in c for c in reviews),
                          hidden_reviews=sum(bool(c.get("hidden")) for c in reviews),
                          peer_routes=sum(d.get("team_review", False) for d in trace["decisions"]),
+                         returns=sum("returned" in d for d in trace["decisions"]),
                          review_tokens=sum(c["input"] + c["output"] for c in reviews),
                          cross_disagreements=sum(d["review"] and d["trigger"] == "cross_disagreement"
                                                  for d in trace["decisions"]),

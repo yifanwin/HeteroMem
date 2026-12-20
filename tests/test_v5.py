@@ -42,6 +42,39 @@ class Sequence:
 
 
 class TestV5(unittest.TestCase):
+    def test_focused_review_maps_supplier_and_returns_only_requested_output(self):
+        case = "031b58b6"
+        zones = json.loads((ROOT / "cases/v4b.json").read_text())[case]
+        cfg = dict(CFG, leader_version="v5.8", max_calls=29)
+        policies = dict(small=Sequence("small", [dict(choice=1)]*29),
+                        large=Sequence("large", [dict(choice=i) for i in (3, 1, 3, 3)]))
+        ep = Episode(Room(case, zones, "focused"), cfg, "mixed", policies, 0)
+        t = ep.trace(case, "mixed", 0)
+        verify(t, zones)
+        reviews = [d for d in t["decisions"] if d["review"]]
+        self.assertTrue(all(len(d["review_choices"]) <= 2 for d in reviews))
+        first, last = reviews[0], reviews[-1]
+        self.assertEqual(first["peer_choices"], [[3, "C", 2]])
+        self.assertIn("local choice 2", t["calls"][first["final_call"]-1]["prompt"][1]["content"])
+        self.assertNotIn("returned", first)
+        self.assertEqual(last["returned"].split(".", 1)[1], last["supply"]["output"])
+        next_call = t["calls"][last["final_call"]]
+        self.assertEqual(next_call["role"], last["proposer"])
+        self.assertIn(last["returned"], next_call["retrieved"])
+        self.assertIn(f"Supplier returned {last['returned']} for {last['node']}.{last['supply']['port']}",
+                      next_call["prompt"][1]["content"])
+
+    def test_focused_blind_review_cannot_route_or_reveal_reason(self):
+        ep = episode("blind", leader_version="v5.8", max_calls=23)
+        replies = [dict(choice=1)]*21 + [dict(choice=3, reason="private suggestion"), dict(choice=1)]
+        ep.actor = ep.expert = Sequence("small", replies)
+        trace = ep.trace(CASE, "blind", 0)
+        d = trace["decisions"][-1]
+        self.assertTrue(trace["calls"][d["expert_call"]-1]["hidden"])
+        self.assertFalse(d["team_review"])
+        self.assertNotIn("private suggestion", trace["calls"][-1]["prompt"][1]["content"])
+        verify(trace, ZONES)
+
     def test_peer_advice_and_blind_reselection(self):
         cfg = dict(CFG, leader_version="v5.7", max_calls=23)
         with TemporaryDirectory() as tmp:

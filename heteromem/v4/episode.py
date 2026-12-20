@@ -4,7 +4,7 @@ from dataclasses import asdict
 from ..environment import ROLES
 from ..v3.context import answer_candidate
 from ..v3.episode import Episode as AutonomousEpisode
-from ..v3.protocol import parse
+from ..v3.protocol import parse, port_error
 from .communication import Channel, VARIANTS
 from .context import actor_view, encode, review_view
 from .review import Question, question, recommendation
@@ -23,7 +23,9 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
-        self.coordinated = self.v5 and cfg.get("leader_version") == "v5.7"
+        self.focused = self.v5 and cfg.get("leader_version") == "v5.8"
+        self.coordinated = self.focused or (self.v5 and cfg.get("leader_version") == "v5.7")
+        self.returned = {}
         self.paired_review = self.coordinated or (self.v5 and cfg.get("leader_version") == "v5.6")
         if self.coordinated and group == "blind":
             self.expert = self.actor
@@ -156,6 +158,10 @@ class Episode(AutonomousEpisode):
         if item.role != d["role"]:
             d.update(proposer=d["role"], role=item.role, team_review=True)
             self.waiting.discard(item.role)
+            if self.focused:
+                d["supply"] = dict(source=item.move.node_id, output=item.output, port=item.port)
+                return (f"Station {d['proposer']} needs {item.move.node_id}.{item.output} "
+                        f"for {proposal.node_id}.{item.port}. " + basis)
             return f"Station {d['proposer']} needs upstream evidence for {proposal.node_id}. " + basis
         return basis
 
@@ -178,6 +184,7 @@ class Episode(AutonomousEpisode):
         return basis if self.paired_review else "Independent advice (verify and choose your own action): " + encode(action) + " " + basis
 
     def apply(self, role, action, d):
+        self.returned.pop(role, None)
         if self.channel:
             d["inbox"] = self.calls[-1]["inbox"]
             if action:
@@ -209,8 +216,11 @@ class Episode(AutonomousEpisode):
                 elif answer_candidate(self.book, self.room.goal, event["published"]):
                     # Even a bonus investigation may need one more turn to submit.
                     self.priority, self.bonus = role, False
-            if self.coordinated and d.get("team_review") and not self.priority and event["published"] and not event["error"]:
-                self.priority, self.bonus = d["proposer"], False
+            if self.coordinated and d.get("team_review") and event["published"] and not event["error"]:
+                if self.focused:
+                    self.return_evidence(d, event)
+                if not self.priority and (not self.focused or "returned" in d):
+                    self.priority, self.bonus = d["proposer"], False
         if self.leader:
             self.leader.observe(self, role, action, d)
         if self.channel:
@@ -219,6 +229,19 @@ class Episode(AutonomousEpisode):
             self.waiting.discard(self.priority)
         if self.bonus:
             self.priority = ""
+
+    def return_evidence(self, d, event):
+        supply, node = d["supply"], d["node"]
+        ref = f"{event['id']}.{supply['output']}"
+        if event["node"] != supply["source"] or ref not in event["published"]:
+            return
+        info = self.book.interfaces[node]
+        ports = info.get("inputs") or info.get("required_inputs", [])
+        port = next(p for p in ports if p["name"] == supply["port"])
+        if port_error(node, port, ref, self.book, [ref]):
+            return
+        d["returned"] = ref
+        self.returned[d["proposer"]] = (node, supply["port"], ref)
 
     def trace(self, case, group, seed):
         trace = super().trace(case, group, seed)
