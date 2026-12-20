@@ -136,8 +136,8 @@ function draw(j){
    put('combos',hints);
  }
  if(d&&d.turn!==undefined){
-   const tag=d.team_review?'团队重规划 '+d.trigger:d.restart?'停滞恢复':d.recovery?'重新选择任务':d.cycle?'循环请求':'';
-   put('votes',(tag?tag+' · ':'')+c.role+' 区 '+c.model+' 初选 '+c.raw+(r?' → '+r.model+' 复核 '+r.raw+' → '+d.role+' 区决定 '+t.calls[d.final_call-1].raw:''));
+   const tag=d.captain_direct?'队长直接执行 '+d.trigger:d.team_review?'团队重规划 '+d.trigger:d.restart?'停滞恢复':d.recovery?'重新选择任务':d.cycle?'循环请求':'';
+   put('votes',(tag?tag+' · ':'')+c.role+' 区 '+c.model+' 初选 '+c.raw+(r?' → '+r.model+(d.captain_direct?' 直接执行 ':' 复核 ')+r.raw+' → '+d.role+(d.captain_direct?' 区执行':' 区决定 '+t.calls[d.final_call-1].raw):''));
  }else put('votes',!d?'按公开协议执行，无额外模型调用':('初选 '+c.token+'  ·  '+c.model+(r?'   →   复核 '+r.token+'  ·  '+r.model+'   /   '+d.trigger:'   ·   未复核')+(d&&d.suppressed?'   /   '+d.suppressed:'')));
  if(d&&t.messages){
    const comm=t.messages.filter(m=>m.turn===i+1||(d.inbox||[]).includes(m.id));

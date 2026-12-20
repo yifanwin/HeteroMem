@@ -9,7 +9,7 @@ from .communication import Channel, VARIANTS
 from .context import actor_view, encode, review_view
 from .review import Question, question, recommendation
 from .tasks import validate
-from . import coordination, frontier, numbered
+from . import captain, coordination, frontier, numbered
 from ..v5 import LEADERS, Leader
 
 
@@ -23,6 +23,8 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
+        self.v6 = variant == "v6"
+        self.captain_last = 0
         self.early_review = self.v5 and cfg.get("leader_version") == "v5.9"
         self.focused = self.early_review or (self.v5 and cfg.get("leader_version") == "v5.8")
         self.coordinated = self.focused or (self.v5 and cfg.get("leader_version") == "v5.7")
@@ -32,6 +34,7 @@ class Episode(AutonomousEpisode):
             self.expert = self.actor
         self.opening = policies.get("opening")
         self.selective = self.paired_review or (self.v5 and cfg.get("leader_version") == "v5.5")
+        self.selective = self.selective or self.v6
         self.numbered = self.selective or (self.v5 and cfg.get("leader_version") == "v5.4")
         self.leader = Leader() if self.v5 and not self.paired_review and group in LEADERS else None
         self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
@@ -84,7 +87,7 @@ class Episode(AutonomousEpisode):
             else:
                 action = parse(result["raw"])
             validate(action, role, self.room, self.book, view.refs)
-            if self.v5 and self.group != "expert" and action.action == "request_expert":
+            if (self.v5 or self.v6) and self.group != "expert" and action.action == "request_expert":
                 raise ValueError("No local reviewer. Report a blocker using wait.")
             if advice and action.action == "request_expert":
                 raise ValueError("Choose a final action after review.")
@@ -95,6 +98,8 @@ class Episode(AutonomousEpisode):
         return action
 
     def review(self, proposal, d):
+        if self.v6:
+            return captain.review(self, proposal, d)
         if self.paired_review:
             if self.group == "independent":
                 return proposal

@@ -55,6 +55,7 @@ class VllmPolicy:
 
         self.name = name
         self.context = context
+        self.template_kwargs = {"enable_thinking": False} if name.startswith("Qwen3-VL-") else {"reasoning_effort": "off"}
         settings = {} if gpu_memory_utilization is None else dict(gpu_memory_utilization=gpu_memory_utilization)
         self.engine = LLM(
             model=str(ROOT / ".models" / name), trust_remote_code=True,
@@ -71,7 +72,7 @@ class VllmPolicy:
         start = perf_counter()
         result, = self.engine.chat(
             messages(prompt), sampling_params=params,
-            chat_template_kwargs={"reasoning_effort": "off"}, use_tqdm=False,
+            chat_template_kwargs=self.template_kwargs, use_tqdm=False,
         )
         if len(result.prompt_token_ids) > self.context:
             raise ValueError(f"Prompt exceeds budget: {len(result.prompt_token_ids)}")
@@ -89,7 +90,7 @@ class VllmPolicy:
         start = perf_counter()
         results = self.engine.chat(
             [messages(p) for p in prompts], sampling_params=params,
-            chat_template_kwargs={"reasoning_effort": "off"}, use_tqdm=False,
+            chat_template_kwargs=self.template_kwargs, use_tqdm=False,
         )
         duration = (perf_counter() - start) / len(prompts)
         rows = []
@@ -120,21 +121,23 @@ class VllmPolicy:
 
 
 class ChatPolicy:
-    def __init__(self, name, base_url, context):
+    def __init__(self, name, base_url, context, *, thinking=False, max_output=None):
         self.name = name
+        self.thinking = thinking
+        self.max_output = max_output
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.context = context
         self.key = os.getenv("DEEPSEEK_API_KEY") or (ROOT / ".models/.deepseek-key").read_text().strip()
 
     def _chat(self, prompt, limit, **options):
         body = dict(model=self.name, messages=messages(prompt),
-                    temperature=0, max_tokens=limit, thinking={"type": "disabled"}, **options)
+                    temperature=0, max_tokens=limit, thinking={"type": "enabled" if self.thinking else "disabled"}, **options)
         request = Request(self.url, json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
         start = perf_counter()
         for attempt in range(4):
             try:
-                with urlopen(request, timeout=60) as response:
+                with urlopen(request, timeout=180 if self.thinking else 60) as response:
                     result = json.load(response)
                 break
             except (URLError, TimeoutError, RemoteDisconnected) as exc:
@@ -149,12 +152,16 @@ class ChatPolicy:
         return result, usage, duration, attempt
 
     def generate(self, prompt, limit):
-        result, usage, duration, retries = self._chat(prompt, limit, response_format={"type": "json_object"})
+        result, usage, duration, retries = self._chat(prompt, self.max_output or limit, response_format={"type": "json_object"})
         choice = result["choices"][0]
-        return dict(model=self.name, resolved_model=result["model"], backend="api",
-                    prompt=prompt, raw=choice["message"]["content"] or "", seconds=duration,
-                    input=usage["prompt_tokens"], output=usage["completion_tokens"],
-                    finish=choice.get("finish_reason"), retries=retries)
+        row = dict(model=self.name, resolved_model=result["model"], backend="api",
+                   prompt=prompt, raw=choice["message"]["content"] or "", seconds=duration,
+                   input=usage["prompt_tokens"], output=usage["completion_tokens"],
+                   finish=choice.get("finish_reason"), retries=retries)
+        if self.thinking:
+            row.update(thinking=True, reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                       reasoning_present=bool(choice["message"].get("reasoning_content")), usage=usage)
+        return row
 
     def choose(self, prompt, n):
         result, usage, duration, _ = self._chat(prompt, 1, logprobs=True, top_logprobs=20)

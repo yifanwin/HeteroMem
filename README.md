@@ -19,3 +19,40 @@ python -m heteromem.audit "$out"
 python -m scripts.v5 score
 python scripts/replay.py --v4 "$out"
 ```
+
+### V6 · Direct global captain (Qwen3-VL-8B + DeepSeek thinking)
+
+V6 uses the 12 V4B rooms with three permutations each (144 total episodes).
+The four arms are large (DeepSeek workers/captain), small (Qwen workers/captain),
+mixed (Qwen workers, DeepSeek captain), and independent (Qwen workers with no captain).
+All arms retain 80 environment steps and 100 model calls per episode; captain arms
+may spend up to eight calls on global decisions. Captains intervene after initial
+discovery or during evidence conflicts, repeated rejections, stalled progress and
+blocked requests. The captain can select a validated action at any station
+directly, including an upstream supplier. Workers resume after that one action.
+A legal worker submission is executed promptly. An invalid captain selection falls
+back to the original proposal. Qwen openings are replayed from independent
+episodes until the first captain intervention to match initial observations.
+
+Use Python 3.12 and the installed pinned benchmark/reference data. Place or link
+the cached `Qwen3-VL-8B-Instruct` model under `.models/` and provide
+`DEEPSEEK_API_KEY` (or the existing `.models/.deepseek-key` file).
+The text-only local model uses up to 256 output tokens. Remote calls use
+`deepseek-flash` with enabled thinking and up to 4,096 completion tokens (including reasoning).
+The prompt budget remains 4,096 tokens. Remote token prices retain the V4
+estimates of ¥0.5/M input and ¥1/M output; they are estimates and should be
+compared against the provider's actual billing. Completion and available reasoning
+token counts and finish status are retained in each API call.
+
+```sh
+python -m scripts.v6 freeze
+python -m scripts.v6 local --concurrency 12
+python -m scripts.v6 large --concurrency 6
+python -m scripts.v6 score
+python -m scripts.replay --v4 outputs/qwen3-8b-deepseek/v6
+```
+
+Use matching `--shard INDEX COUNT` on local and large to partition paired episodes.
+Completed traces are skipped on retries. Score verifies shared openings and
+replays each episode before reporting the standard memory metrics and team CSV.
+Results and frozen plan are under `outputs/qwen3-8b-deepseek/v6/`.

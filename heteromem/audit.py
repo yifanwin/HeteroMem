@@ -12,15 +12,16 @@ from .v4.episode import Episode as TaskEpisode
 
 class ReplayPolicy:
     """Feed the recorded JSON back through V3/V4. Recompute parsing, routing and environment actions."""
-    def __init__(self, calls, model, context):
+    def __init__(self, calls, model, context, max_output=None):
         self.calls, self.model, self.context = calls, model, context
+        self.max_output = max_output
 
     def generate(self, prompt, limit):
         call = next(self.calls)
         assert call["model"] == self.model and call["prompt"] == prompt
-        assert call["input"] <= self.context and call["output"] <= limit
+        assert call["input"] <= self.context and call["output"] <= (self.max_output or limit)
         return {k:v for k,v in call.items()
-                if k not in ("action", "error", "retrieved", "role", "review", "candidates", "guidance", "bonus", "basis", "tasks", "inbox")}
+                if k not in ("action", "error", "retrieved", "role", "review", "candidates", "guidance", "bonus", "basis", "tasks", "inbox", "menu", "target_role")}
 
 
 def verify(trace, zones):
@@ -28,7 +29,7 @@ def verify(trace, zones):
     room = Room(trace["case"], zones, "replay")
     if cfg.get("profile") in ("v3", "v4"):
         calls = iter(trace["calls"])
-        policies = {s: ReplayPolicy(calls, cfg[s], cfg["context"]) for s in ("small", "large")}
+        policies = {s: ReplayPolicy(calls, cfg[s], cfg["context"], cfg.get("remote_max_output") if s == "large" else None) for s in ("small", "large")}
         group, seed = trace["group"], trace["seed"]
         engine = TaskEpisode if cfg["profile"] == "v4" else Episode
         episode = engine(room, cfg, group, policies, seed)

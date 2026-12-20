@@ -51,7 +51,7 @@ class ReviewPolicy(ChatPolicy):
 
 def run(group, case, seed, path, zones, cfg, policies):
     room = Room(case, zones[case], f"{group}-{seed}")
-    if cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9") and group in ("small", "mixed", "blind"):
+    if cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9", "v6") and group in ("small", "mixed", "blind"):
         source = path.parents[3] / "independent" / case / str(seed) / "trace.json"
         calls = json.loads(source.read_text())["calls"]
         policies = dict(policies, opening=ReplayPolicy(iter(calls), cfg["small"], cfg["context"]))
@@ -63,7 +63,7 @@ def run(group, case, seed, path, zones, cfg, policies):
     print(group, case, seed, trace["stop"], len(trace["calls"]), flush=True)
 
 
-def run_batch(plan, folder, stage, shard, utilization):
+def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
     cfg = plan["config"]
     jobs = []
     index, count = shard
@@ -82,14 +82,14 @@ def run_batch(plan, folder, stage, shard, utilization):
     if not jobs:
         return
     local = stage == "local"
-    workers = min(len(jobs), 36 if local else 18)
+    workers = min(len(jobs), concurrency or (36 if local else 18))
     remote = ReviewPolicy if local else ChatPolicy
-    policies = {"large": remote(cfg["large"], cfg["large_base_url"], cfg["context"])}
+    policies = {"large": remote(cfg["large"], cfg["large_base_url"], cfg["context"], thinking=cfg.get("thinking", False), max_output=cfg.get("remote_max_output"))}
     if local:
         policies["small"] = LocalQueue()
         model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
     waves = [jobs]
-    if local and cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9"):
+    if local and cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9", "v6"):
         waves = [[j for j in jobs if j[0] == "independent"], [j for j in jobs if j[0] != "independent"]]
     with ThreadPoolExecutor(workers) as pool:
         for wave in waves:

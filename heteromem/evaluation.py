@@ -77,7 +77,7 @@ def measure(trace, reference, reviews=None):
         if d["review"]:
             row["reviews"] += 1
             actor = calls[d["actor_call"] - 1]
-            if d.get("team_review"):
+            if d.get("team_review") and not d.get("captain_direct"):
                 # Team plans name a station/objective, not an executable action.
                 continue
             if autonomous:

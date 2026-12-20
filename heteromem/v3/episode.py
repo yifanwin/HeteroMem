@@ -207,7 +207,7 @@ class Episode:
         self.corrections.pop(role, None)
         self.redirect.pop(role, None)
         if action is None:
-            issue = self.calls[-1]["error"]
+            issue = self.calls[d.get("final_call", len(self.calls))-1]["error"]
             d["invalid"] = issue
             self.corrections[role] = "Rejected. " + issue + ". Correct it or choose another action."
             return
