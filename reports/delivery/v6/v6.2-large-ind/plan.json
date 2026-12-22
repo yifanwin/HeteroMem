@@ -1,0 +1,419 @@
+{
+  "config": {
+    "prompt_version": 3,
+    "small": "Qwen3-VL-8B-Instruct",
+    "small_backend": "vllm",
+    "large": "deepseek-flash",
+    "large_base_url": "https://newapi.x-era.com/v1",
+    "max_steps": 80,
+    "max_calls": 100,
+    "context": 4096,
+    "max_reviews": 8,
+    "period": 5,
+    "max_output": 256,
+    "recent": 6,
+    "small_input": 0.0,
+    "small_output": 0.0,
+    "large_input": 0.5,
+    "large_output": 1.0,
+    "gpu_hour_cny": 0.0,
+    "profile": "v4",
+    "suite": "v4b",
+    "variant": "v6",
+    "leader_version": "v6",
+    "thinking": true,
+    "remote_max_output": 16384
+  },
+  "zones": {
+    "d86442c8": {
+      "calc_bigmul": "A",
+      "calc_bigmul_d1db": "B",
+      "calc_bigmul_ee9b": "C",
+      "calc_inv_mod": "A",
+      "container_3": "B",
+      "item_16": "C",
+      "item_16_4205": "A",
+      "item_8": "B",
+      "item_8_1bd7": "C",
+      "item_8_366f": "A",
+      "item_8_606e": "B",
+      "item_8_a9fe": "C",
+      "item_8_ac4a": "A",
+      "item_8_b3e4": "B",
+      "num_base_convert": "C"
+    },
+    "031b58b6": {
+      "calc_modexp": "A",
+      "checksum_crc32": "B",
+      "container_4": "C",
+      "container_4_ce5e": "A",
+      "crypto_rsa_decrypt_hex": "B",
+      "hmac_sha256": "C",
+      "item_1": "A",
+      "item_16": "B",
+      "item_8": "C",
+      "item_8_3cbb": "A",
+      "item_8_41f4": "B",
+      "item_8_558e": "C",
+      "item_8_aff5": "A",
+      "item_8_bb8d": "B",
+      "terminal_2": "C"
+    },
+    "f6f4950d": {
+      "calc_gcd": "A",
+      "checksum_crc32": "B",
+      "checksum_crc32_66ce": "C",
+      "container_1": "A",
+      "hmac_sha256": "B",
+      "item_16": "C",
+      "item_16_21a9": "A",
+      "item_4": "B",
+      "item_8": "C",
+      "item_8_0142": "A",
+      "item_8_2bd0": "B",
+      "item_8_84f2": "C",
+      "item_8_9bd5": "A",
+      "terminal_2": "B",
+      "text_xor_hex": "C"
+    },
+    "121d3bf9": {
+      "calc_bigmul": "A",
+      "calc_bigmul_5754": "B",
+      "calc_bigmul_5e7e": "C",
+      "calc_bigmul_a123": "A",
+      "calc_bigmul_d7aa": "B",
+      "checksum_crc32": "C",
+      "checksum_crc32_99fd": "A",
+      "container_1": "B",
+      "item_11": "C",
+      "item_16": "A",
+      "item_8": "B",
+      "num_base_convert": "C",
+      "num_base_convert_658d": "A",
+      "num_base_convert_bcf4": "B",
+      "terminal_2": "C"
+    },
+    "bdececa9": {
+      "container_3": "A",
+      "csv_query": "B",
+      "graph_shortest_path": "C",
+      "graph_shortest_path_874d": "A",
+      "hex_encode": "B",
+      "item_16": "C",
+      "item_8": "A",
+      "unicode_norm": "B",
+      "zip_unzip_file": "C",
+      "zip_unzip_file_2736": "A",
+      "zip_unzip_file_6df4": "B",
+      "zip_unzip_file_ac72": "C",
+      "zip_unzip_file_ecd9": "A",
+      "zip_unzip_file_f4aa": "B",
+      "zip_unzip_item": "C"
+    },
+    "e1cd57a7": {
+      "base64_encode": "A",
+      "container_2": "B",
+      "iban_validate": "C",
+      "item_16": "A",
+      "item_2": "B",
+      "item_8": "C",
+      "item_8_0d1f": "A",
+      "item_8_e502": "B",
+      "item_9": "C",
+      "json_get": "A",
+      "luhn_check": "B",
+      "zip_unzip_file": "C",
+      "zip_unzip_file_c761": "A",
+      "zip_unzip_item": "B",
+      "zlib_deflate": "C"
+    },
+    "0284d300": {
+      "base64_decode": "A",
+      "calc_bigmul": "B",
+      "calc_bigmul_153f": "C",
+      "code_py_exec": "A",
+      "container_3": "B",
+      "container_4": "C",
+      "graph_shortest_path": "A",
+      "hex_decode": "B",
+      "hex_encode": "C",
+      "item_16": "A",
+      "item_7": "B",
+      "item_8": "C",
+      "item_8_26bf": "A",
+      "luhn_check": "B",
+      "num_base_convert": "C"
+    },
+    "954a7e3c": {
+      "calc_bigmul": "A",
+      "calc_gcd": "B",
+      "code_py_exec": "C",
+      "graph_shortest_path": "A",
+      "hash_sha256": "B",
+      "hex_decode": "C",
+      "hmac_sha256": "A",
+      "item_16": "B",
+      "item_16_d2b7": "C",
+      "item_7": "A",
+      "item_8": "B",
+      "item_8_2486": "C",
+      "matter_synthesizer": "A",
+      "terminal_2": "B",
+      "zip_unzip_item": "C"
+    },
+    "bce77c44": {
+      "base64_decode": "A",
+      "base64_encode": "B",
+      "graph_shortest_path": "C",
+      "graph_shortest_path_e3d6": "A",
+      "hex_decode": "B",
+      "item_16": "C",
+      "item_8": "A",
+      "item_8_1df5": "B",
+      "terminal_1": "C",
+      "terminal_1_ff4b": "A",
+      "text_rotN": "B",
+      "zip_unzip_file": "C",
+      "zip_unzip_file_3efd": "A",
+      "zip_unzip_file_728d": "B",
+      "zip_unzip_file_7bb0": "C"
+    },
+    "6c05dc66": {
+      "calc_gcd": "A",
+      "calc_modexp": "B",
+      "calc_modexp_ba80": "C",
+      "container_1": "A",
+      "crypto_rsa_decrypt_hex": "B",
+      "graph_shortest_path": "C",
+      "graph_shortest_path_97e2": "A",
+      "item_16": "B",
+      "item_8": "C",
+      "item_8_25a8": "A",
+      "num_base_convert": "B",
+      "terminal_1": "C",
+      "unicode_norm": "A",
+      "zip_unzip_file": "B",
+      "zip_unzip_file_f1fe": "C"
+    },
+    "420a410f": {
+      "calc_bigmul": "A",
+      "calc_bigmul_8a0c": "B",
+      "calc_gcd": "C",
+      "calc_inv_mod": "A",
+      "calc_modexp": "B",
+      "calc_modexp_4b06": "C",
+      "container_1": "A",
+      "container_3": "B",
+      "container_4": "C",
+      "item_16": "A",
+      "item_16_34b4": "B",
+      "num_base_convert": "C",
+      "num_base_convert_4975": "A",
+      "num_base_convert_60f7": "B",
+      "terminal_2": "C"
+    },
+    "a267e7bf": {
+      "base64_encode": "A",
+      "checksum_crc32": "B",
+      "container_2": "C",
+      "csv_query": "A",
+      "hex_decode": "B",
+      "item_16": "C",
+      "json_get": "A",
+      "regex_search": "B",
+      "regex_search_b430": "C",
+      "text_bidi_sanitize": "A",
+      "zip_unzip_file": "B",
+      "zip_unzip_file_9f8b": "C",
+      "zip_unzip_file_b3a1": "A",
+      "zlib_deflate": "B",
+      "zlib_deflate_ddfd": "C"
+    }
+  },
+  "jobs": [
+    [
+      "large_independent",
+      "d86442c8",
+      0
+    ],
+    [
+      "large_independent",
+      "031b58b6",
+      0
+    ],
+    [
+      "large_independent",
+      "f6f4950d",
+      0
+    ],
+    [
+      "large_independent",
+      "121d3bf9",
+      0
+    ],
+    [
+      "large_independent",
+      "bdececa9",
+      0
+    ],
+    [
+      "large_independent",
+      "e1cd57a7",
+      0
+    ],
+    [
+      "large_independent",
+      "0284d300",
+      0
+    ],
+    [
+      "large_independent",
+      "954a7e3c",
+      0
+    ],
+    [
+      "large_independent",
+      "bce77c44",
+      0
+    ],
+    [
+      "large_independent",
+      "6c05dc66",
+      0
+    ],
+    [
+      "large_independent",
+      "420a410f",
+      0
+    ],
+    [
+      "large_independent",
+      "a267e7bf",
+      0
+    ],
+    [
+      "large_independent",
+      "d86442c8",
+      1
+    ],
+    [
+      "large_independent",
+      "031b58b6",
+      1
+    ],
+    [
+      "large_independent",
+      "f6f4950d",
+      1
+    ],
+    [
+      "large_independent",
+      "121d3bf9",
+      1
+    ],
+    [
+      "large_independent",
+      "bdececa9",
+      1
+    ],
+    [
+      "large_independent",
+      "e1cd57a7",
+      1
+    ],
+    [
+      "large_independent",
+      "0284d300",
+      1
+    ],
+    [
+      "large_independent",
+      "954a7e3c",
+      1
+    ],
+    [
+      "large_independent",
+      "bce77c44",
+      1
+    ],
+    [
+      "large_independent",
+      "6c05dc66",
+      1
+    ],
+    [
+      "large_independent",
+      "420a410f",
+      1
+    ],
+    [
+      "large_independent",
+      "a267e7bf",
+      1
+    ],
+    [
+      "large_independent",
+      "d86442c8",
+      2
+    ],
+    [
+      "large_independent",
+      "031b58b6",
+      2
+    ],
+    [
+      "large_independent",
+      "f6f4950d",
+      2
+    ],
+    [
+      "large_independent",
+      "121d3bf9",
+      2
+    ],
+    [
+      "large_independent",
+      "bdececa9",
+      2
+    ],
+    [
+      "large_independent",
+      "e1cd57a7",
+      2
+    ],
+    [
+      "large_independent",
+      "0284d300",
+      2
+    ],
+    [
+      "large_independent",
+      "954a7e3c",
+      2
+    ],
+    [
+      "large_independent",
+      "bce77c44",
+      2
+    ],
+    [
+      "large_independent",
+      "6c05dc66",
+      2
+    ],
+    [
+      "large_independent",
+      "420a410f",
+      2
+    ],
+    [
+      "large_independent",
+      "a267e7bf",
+      2
+    ]
+  ],
+  "arms": {
+    "large_independent": "Flash workers without captain (thinking=True, 16384)"
+  },
+  "note": "Exact v6.2 config parity; compares directly against v6.2 large (27/36, with captain)"
+}
