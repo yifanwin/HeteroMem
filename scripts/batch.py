@@ -42,7 +42,7 @@ class LocalQueue:
 
 
 class ReviewPolicy(ChatPolicy):
-    slots = Semaphore(3)
+    slots = Semaphore(6)
 
     def generate(self, prompt, limit):
         with self.slots:
