@@ -42,7 +42,7 @@ class LocalQueue:
 
 
 class ReviewPolicy(ChatPolicy):
-    slots = Semaphore(3)
+    slots = Semaphore(12)
 
     def generate(self, prompt, limit):
         with self.slots:
@@ -72,7 +72,7 @@ def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
     pairs = list(dict.fromkeys((c,s) for _,c,s in plan["jobs"]))
     selected = set(pairs[index::count])
     for group, case, seed in plan["jobs"]:
-        if (group == "large") != (stage == "large") or (case,seed) not in selected:
+        if (group in ("large", "large_independent")) != (stage == "large") or (case,seed) not in selected:
             continue
         path = folder / group / case / str(seed) / "trace.json"
         if path.exists():

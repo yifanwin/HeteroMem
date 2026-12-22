@@ -14,7 +14,7 @@ from .recovery import alternatives, cycle, parse_plan, team_view
 class Episode:
     def __init__(self, room, cfg, group, policies, seed, verbose=False):
         self.room, self.cfg, self.group, self.seed = room, cfg, group, seed
-        self.actor = policies["large" if group == "large" else "small"]
+        self.actor = policies["large" if group in ("large", "large_independent") else "small"]
         self.expert = policies["small" if group == "small" else "large"]
         self.book = Notebook(room.public)
         self.initial = {r: dict(v) for r,v in room.visible.items()}
