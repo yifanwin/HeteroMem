@@ -14,14 +14,18 @@ V7_SYSTEM = SYSTEM.replace(
 ).replace(
     'Return only JSON {"choice": NUMBER}.',
     'Return JSON {"choice": NUMBER, "pin": [...], "reject": [...], "note": "..."}. '
-    'Only choice is required. Optionally pin reliable evidence IDs, reject unreliable IDs, '
-    'and give the team a short instruction for the next three decisions.'
+    'Only choice is required. Pin at most 2 reliable derived evidence IDs and reject at most 2 '
+    'unreliable derived evidence IDs (e.g. E9.key). Never pin or reject public constants P0, P1, etc. '
+    'For note, give at most one sentence of up to 100 characters identifying devices and evidence IDs '
+    'for the next two decisions. Never refer to menu choice numbers, which change each turn.'
 )
 EXECUTABLE = ("investigate", "tool_call", "use_item", "submit_answer")
+V7_TRUNCATION_ALLOWANCE = 4
 
 
 def reason(ep, proposal, d):
-    if ep.group == "independent" or len(ep.reviewed) >= ep.cfg.get("max_reviews", 22) or len(ep.calls) >= ep.cfg["max_calls"]:
+    max_reviews = ep.cfg.get("max_reviews", 14 if ep.v7 else 22)
+    if ep.group == "independent" or len(ep.reviewed) >= max_reviews or len(ep.calls) >= ep.cfg["max_calls"]:
         return ""
     if not ep.v7 and proposal and proposal.action == "submit_answer":
         return ""
@@ -68,9 +72,9 @@ def v7_reason(ep, proposal, d, blocked, since):
         return "blocked"
     if proposal and proposal.action == "submit_answer":
         return ""
-    if since < 2:
+    if since < 3:
         return ""
-    if (len(ep.reviewed) >= ep.cfg.get("max_reviews", 22) - 6
+    if (len(ep.reviewed) >= ep.cfg.get("max_reviews", 14) - 5
             and len(ep.book.events) < ep.cfg["max_steps"] // 2
             and len(ep.calls) < ep.cfg["max_calls"] * 3 // 5):
         return ""
@@ -80,23 +84,25 @@ def v7_reason(ep, proposal, d, blocked, since):
     if tool:
         if any(h.node == proposal.node_id and h.state == "conflicted" for h in ep.book.notes.values()):
             return "evidence_conflict"
-        if numbered.conflict(ep, proposal, d["role"]):
+        conflict = numbered.conflict(ep, proposal, d["role"])
+        if conflict and conflict[0] == "cross_disagreement":
             return "cross_disagreement"
-    recent = ep.decisions[-4:-1]
-    if any(x.get("invalid") or x.get("repeated") or
-           ("event" in x and (ep.book.events[x["after"]]["error"] or
-                             not ep.book.events[x["after"]]["result"].get("ok", True))) for x in recent):
-        return "rejection"
     if tool and sum(m.action in EXECUTABLE for m in ep.moves) >= 2 and ep.calls:
         call = ep.calls[-1]
         if any(isinstance(call.get(key), (int, float)) and call[key] < threshold
-               for key, threshold in (("choice_conf", .78), ("choice_margin", .45))):
+               for key, threshold in (("choice_conf", .95), ("choice_margin", .85))):
             return "low_confidence"
-    if len(recent) == 3 and not any(
+    recent = ep.decisions[-5:-1]
+    failures = sum(bool(x.get("invalid") or x.get("repeated") or
+                        ("event" in x and (ep.book.events[x["after"]]["error"] or
+                         not ep.book.events[x["after"]]["result"].get("ok", True)))) for x in recent)
+    if failures >= 2:
+        return "repeated_rejection"
+    if len(recent) == 4 and not any(
             "event" in x and not x.get("repeated") and not ep.book.events[x["after"]]["error"]
             and ep.book.events[x["after"]]["result"].get("ok", True) for x in recent):
         return "stalled"
-    if since >= 6 and (ep.requests or proposal.action in ("wait", "request_evidence")):
+    if since >= 7 and (ep.requests or proposal.action in ("wait", "request_evidence")):
         return "pending_request"
     return ""
 
@@ -201,7 +207,10 @@ def review(ep, proposal, d):
     result.update(role="expert", review=True, retrieved=refs, tasks=tasks, candidates=candidates,
                   menu=[dict(role=r, action=asdict(a)) for r,a in choices])
     ep.calls.append(result)
-    ep.reviewed.append(trigger)
+    if ep.v7 and result.get("finish") == "length" and ep.captain_truncations < V7_TRUNCATION_ALLOWANCE:
+        ep.captain_truncations += 1
+    else:
+        ep.reviewed.append(trigger)
     ep.captain_last = len(ep.decisions)
     d.update(review=True, trigger=trigger, expert_call=len(ep.calls), final_call=d["actor_call"])
     if ep.v7:
@@ -236,7 +245,9 @@ def apply_guidance(ep, data, result, d):
             ("pin", "pinned", book.verified_refs, book.rejected_refs),
             ("reject", "rejected", book.rejected_refs, book.verified_refs)):
         values = data.get(field)
-        refs = list(dict.fromkeys(r for r in values if isinstance(r, str) and r in book.facts)) if isinstance(values, list) else []
+        refs = (list(dict.fromkeys(r for r in values if isinstance(r, str)
+                                   and r.startswith("E") and r in book.facts))[:2]
+                if isinstance(values, list) else [])
         target.update(refs)
         other.difference_update(refs)
         result[label] = refs
@@ -245,7 +256,7 @@ def apply_guidance(ep, data, result, d):
     note = data.get("note")
     result["captain_note"] = ""
     if isinstance(note, str) and note.strip():
-        ep.captain_note = note.strip()[:140]
-        ep.captain_note_ttl = 3
+        ep.captain_note = note.strip()[:100]
+        ep.captain_note_ttl = 2
         d["new_captain_note"] = True
         result["captain_note"] = ep.captain_note

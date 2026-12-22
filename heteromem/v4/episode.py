@@ -16,7 +16,7 @@ from ..v5 import LEADERS, Leader
 class Episode(AutonomousEpisode):
     def __init__(self, room, cfg, group, policies, seed, verbose=False):
         if cfg.get("variant") == "v7" and "max_reviews" not in cfg:
-            cfg = dict(cfg, max_reviews=22)
+            cfg = dict(cfg, max_reviews=14)
         super().__init__(room, cfg, group, policies, seed, verbose)
         self.recover = True
         self.since = {r:{n:"initial" for n in nodes} for r,nodes in self.initial.items()}
@@ -30,6 +30,7 @@ class Episode(AutonomousEpisode):
         self.captain_note = ""
         self.captain_note_ttl = 0
         self.captain_last = 0
+        self.captain_truncations = 0
         self.early_review = self.v5 and cfg.get("leader_version") == "v5.9"
         self.focused = self.early_review or (self.v5 and cfg.get("leader_version") == "v5.8")
         self.coordinated = self.focused or (self.v5 and cfg.get("leader_version") == "v5.7")
@@ -73,7 +74,7 @@ class Episode(AutonomousEpisode):
             view = frontier.view(self, role, self.moves, advice)
         else:
             view = actor_view(self, role, advice)
-        actor = self.opening if self.opening and not self.reviewed else self.actor
+        actor = self.opening if self.opening and not self.reviewed and not self.captain_truncations else self.actor
         result = actor.generate(view.messages, self.cfg["max_output"])
         if actor is self.opening:
             result["shared"] = True

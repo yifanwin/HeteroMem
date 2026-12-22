@@ -7,6 +7,7 @@ import yaml
 
 from heteromem.audit import verify
 from heteromem.setup_bench import ROOT
+from heteromem.v4.captain import V7_TRUNCATION_ALLOWANCE
 from .batch import run_batch, score, stats
 from .v5 import check_openings, primary_result
 
@@ -37,7 +38,9 @@ def audit_score(plan, folder):
         cfg, calls = trace["config"], trace["calls"]
         verify(trace, plan["zones"][case])
         reviews = [c for c in calls if c["review"]]
-        assert len(reviews) <= cfg["max_reviews"] and len(calls) <= cfg["max_calls"]
+        forgiven = (min(V7_TRUNCATION_ALLOWANCE, sum(c.get("finish") == "length" for c in reviews))
+                    if cfg.get("variant") == "v7" else 0)
+        assert len(reviews) - forgiven <= cfg["max_reviews"] and len(calls) <= cfg["max_calls"]
         assert len(trace["events"]) <= cfg["max_steps"]
         assert group != "independent" or not reviews
         for call in calls:
