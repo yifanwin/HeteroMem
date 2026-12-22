@@ -42,7 +42,7 @@ class LocalQueue:
 
 
 class ReviewPolicy(ChatPolicy):
-    slots = Semaphore(3)
+    slots = Semaphore(12)
 
     def generate(self, prompt, limit):
         with self.slots:
@@ -51,7 +51,7 @@ class ReviewPolicy(ChatPolicy):
 
 def run(group, case, seed, path, zones, cfg, policies):
     room = Room(case, zones[case], f"{group}-{seed}")
-    if cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9", "v6") and group in ("small", "mixed", "blind"):
+    if cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9", "v6", "v7") and group in ("small", "mixed", "blind"):
         source = path.parents[3] / "independent" / case / str(seed) / "trace.json"
         calls = json.loads(source.read_text())["calls"]
         policies = dict(policies, opening=ReplayPolicy(iter(calls), cfg["small"], cfg["context"]))
@@ -63,7 +63,7 @@ def run(group, case, seed, path, zones, cfg, policies):
     print(group, case, seed, trace["stop"], len(trace["calls"]), flush=True)
 
 
-def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
+def run_batch(plan, folder, stage, shard, utilization, concurrency=None, groups=None, seeds=None):
     cfg = plan["config"]
     jobs = []
     index, count = shard
@@ -72,6 +72,8 @@ def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
     pairs = list(dict.fromkeys((c,s) for _,c,s in plan["jobs"]))
     selected = set(pairs[index::count])
     for group, case, seed in plan["jobs"]:
+        if (groups is not None and group not in groups) or (seeds is not None and seed not in seeds):
+            continue
         if (group == "large") != (stage == "large") or (case,seed) not in selected:
             continue
         path = folder / group / case / str(seed) / "trace.json"
@@ -89,7 +91,7 @@ def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
         policies["small"] = LocalQueue()
         model = VllmPolicy(cfg["small"], cfg["context"], cfg["max_output"], utilization, workers)
     waves = [jobs]
-    if local and cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9", "v6"):
+    if local and cfg.get("leader_version") in ("v5.6", "v5.7", "v5.8", "v5.9", "v6", "v7"):
         waves = [[j for j in jobs if j[0] == "independent"], [j for j in jobs if j[0] != "independent"]]
     with ThreadPoolExecutor(workers) as pool:
         for wave in waves:

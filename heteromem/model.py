@@ -3,6 +3,7 @@ from http.client import RemoteDisconnected
 import json
 import math
 import os
+import re
 from string import ascii_uppercase
 from time import perf_counter, sleep
 from urllib.error import HTTPError, URLError
@@ -13,6 +14,32 @@ from .setup_bench import ROOT
 
 def messages(prompt):
     return [dict(role="user", content=prompt)] if isinstance(prompt, str) else prompt
+
+
+def choice_confidence(output):
+    """Locate the first numeric token of the generated JSON choice."""
+    try:
+        match = re.search(r'"choice"\s*:\s*(-?[0-9]+)', output.text)
+        if not match or not output.logprobs:
+            return None, None
+        offset = 0
+        for i, token in enumerate(output.token_ids):
+            scores = output.logprobs[i]
+            piece = scores[token].decoded_token
+            if not isinstance(piece, str) or not output.text.startswith(piece, offset):
+                return None, None
+            end = offset + len(piece)
+            if offset <= match.start(1) < end:
+                top = sorted((entry.logprob for entry in scores.values()), reverse=True)
+                conf = math.exp(top[0])
+                margin = conf - math.exp(top[1]) if len(top) > 1 else conf
+                if math.isfinite(conf) and math.isfinite(margin):
+                    return conf, margin
+                break
+            offset = end
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
+        pass
+    return None, None
 
 
 class Policy:
@@ -85,7 +112,7 @@ class VllmPolicy:
         from vllm import SamplingParams
         from vllm.sampling_params import StructuredOutputsParams
 
-        params = SamplingParams(temperature=0, max_tokens=limit,
+        params = SamplingParams(temperature=0, max_tokens=limit, logprobs=5,
                                 structured_outputs=StructuredOutputsParams(json_object=True))
         start = perf_counter()
         results = self.engine.chat(
@@ -98,7 +125,9 @@ class VllmPolicy:
             if len(result.prompt_token_ids) > self.context:
                 raise ValueError(f"Prompt exceeds budget: {len(result.prompt_token_ids)}")
             output = result.outputs[0]
+            conf, margin = choice_confidence(output)
             rows.append(dict(model=self.name, backend="vllm", prompt=prompt, raw=output.text,
+                             choice_conf=conf, choice_margin=margin,
                              input=len(result.prompt_token_ids), output=len(output.token_ids),
                              finish=output.finish_reason, seconds=duration))
         return rows
@@ -137,7 +166,7 @@ class ChatPolicy:
         start = perf_counter()
         for attempt in range(4):
             try:
-                with urlopen(request, timeout=180 if self.thinking else 60) as response:
+                with urlopen(request, timeout=300 if self.thinking else 60) as response:
                     result = json.load(response)
                 break
             except (URLError, TimeoutError, RemoteDisconnected) as exc:
@@ -157,9 +186,9 @@ class ChatPolicy:
         row = dict(model=self.name, resolved_model=result["model"], backend="api",
                    prompt=prompt, raw=choice["message"].get("content") or "", seconds=duration,
                    input=usage["prompt_tokens"], output=usage["completion_tokens"],
-                   finish=choice.get("finish_reason"), retries=retries)
+                   finish=choice.get("finish_reason"), retries=retries, thinking=self.thinking)
         if self.thinking:
-            row.update(thinking=True, reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+            row.update(reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                        reasoning_present=bool(choice["message"].get("reasoning_content")), usage=usage)
         return row
 

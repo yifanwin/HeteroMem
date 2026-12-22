@@ -48,6 +48,9 @@ class Notebook:
         self.lineage = {}
         self.denied = set()
         self.accepted = {}
+        self.verified_refs: set[str] = set()
+        self.rejected_refs: set[str] = set()
+        self.failed_answers: set[tuple[str, str]] = set()
 
     def reject(self, node, port, ref):
         self.denied.add((node, port, self.facts[ref].value))
@@ -78,6 +81,8 @@ class Notebook:
         if op == "investigate":
             self.interfaces[node] = result.get("details", result)
         if op == "submit_answer":
+            if error and "answer" in args:
+                self.failed_answers.add((node, str(args["answer"])))
             return event
         before = {k: h.state for k, h in self.notes.items()}
         parents = []

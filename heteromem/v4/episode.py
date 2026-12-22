@@ -15,6 +15,8 @@ from ..v5 import LEADERS, Leader
 
 class Episode(AutonomousEpisode):
     def __init__(self, room, cfg, group, policies, seed, verbose=False):
+        if cfg.get("variant") == "v7" and "max_reviews" not in cfg:
+            cfg = dict(cfg, max_reviews=22)
         super().__init__(room, cfg, group, policies, seed, verbose)
         self.recover = True
         self.since = {r:{n:"initial" for n in nodes} for r,nodes in self.initial.items()}
@@ -23,7 +25,10 @@ class Episode(AutonomousEpisode):
         self.request_log = []
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
-        self.v6 = variant == "v6"
+        self.v7 = variant == "v7"
+        self.v6 = variant in ("v6", "v7")
+        self.captain_note = ""
+        self.captain_note_ttl = 0
         self.captain_last = 0
         self.early_review = self.v5 and cfg.get("leader_version") == "v5.9"
         self.focused = self.early_review or (self.v5 and cfg.get("leader_version") == "v5.8")
@@ -87,6 +92,9 @@ class Episode(AutonomousEpisode):
             else:
                 action = parse(result["raw"])
             validate(action, role, self.room, self.book, view.refs)
+            if self.v7 and action.action == "submit_answer" and (
+                    action.node_id, str(self.book.facts[action.arguments["answer"]].value)) in self.book.failed_answers:
+                raise ValueError("Answer already failed. Choose another value.")
             if (self.v5 or self.v6) and self.group != "expert" and action.action == "request_expert":
                 raise ValueError("No local reviewer. Report a blocker using wait.")
             if advice and action.action == "request_expert":
@@ -190,6 +198,10 @@ class Episode(AutonomousEpisode):
         return basis if self.paired_review else "Independent advice (verify and choose your own action): " + encode(action) + " " + basis
 
     def apply(self, role, action, d):
+        if self.v7 and self.captain_note_ttl and not d.get("new_captain_note"):
+            self.captain_note_ttl -= 1
+            if not self.captain_note_ttl:
+                self.captain_note = ""
         self.returned.pop(role, None)
         if self.channel:
             d["inbox"] = self.calls[-1]["inbox"]

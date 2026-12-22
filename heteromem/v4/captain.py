@@ -9,18 +9,28 @@ from .context import chat, encode, fact_line
 from .tasks import validate
 
 SYSTEM = """You are the team captain of A/B/C. Choose ONE numbered environment action to execute directly at the named station, using shared observed clues, evidence origins and failures. Look across stations for dependencies and missing supplier outputs. Failed inputs and conflicting evidence need a different approach. Submit a fresh goal output promptly. You may keep a listed worker proposal or override it with any listed action. The team resumes autonomous work immediately after this action. Return only JSON {"choice": NUMBER}. The numbers change each intervention."""
+V7_SYSTEM = SYSTEM.replace(
+    "You may keep a listed worker proposal or override it with any listed action. ", ""
+).replace(
+    'Return only JSON {"choice": NUMBER}.',
+    'Return JSON {"choice": NUMBER, "pin": [...], "reject": [...], "note": "..."}. '
+    'Only choice is required. Optionally pin reliable evidence IDs, reject unreliable IDs, '
+    'and give the team a short instruction for the next three decisions.'
+)
 EXECUTABLE = ("investigate", "tool_call", "use_item", "submit_answer")
 
 
 def reason(ep, proposal, d):
-    if ep.group == "independent" or len(ep.reviewed) >= ep.cfg["max_reviews"] or len(ep.calls) >= ep.cfg["max_calls"]:
+    if ep.group == "independent" or len(ep.reviewed) >= ep.cfg.get("max_reviews", 22) or len(ep.calls) >= ep.cfg["max_calls"]:
         return ""
-    if proposal and proposal.action == "submit_answer":
+    if not ep.v7 and proposal and proposal.action == "submit_answer":
         return ""
     since = len(ep.decisions) - ep.captain_last
     # Requests as well as waits and invalid actions can leave the last active worker waiting.
     blocked = d.get("restart", False) or all(r in ep.waiting or not ep.room.visible[r] or
                   (r == d["role"] and (proposal is None or proposal.action not in EXECUTABLE)) for r in ROLES)
+    if ep.v7:
+        return v7_reason(ep, proposal, d, blocked, since)
     recent = ep.decisions[-5:-1]
     failures = sum(bool(x.get("invalid") or x.get("repeated") or
                         ("event" in x and ep.book.events[x["after"]]["error"])) for x in recent)
@@ -53,12 +63,51 @@ def reason(ep, proposal, d):
     return ""
 
 
+def v7_reason(ep, proposal, d, blocked, since):
+    if blocked:
+        return "blocked"
+    if proposal and proposal.action == "submit_answer":
+        return ""
+    if since < 2:
+        return ""
+    if (len(ep.reviewed) >= ep.cfg.get("max_reviews", 22) - 6
+            and len(ep.book.events) < ep.cfg["max_steps"] // 2
+            and len(ep.calls) < ep.cfg["max_calls"] * 3 // 5):
+        return ""
+    if proposal is None:
+        return "repeated_invalid"
+    tool = proposal.action in ("tool_call", "use_item")
+    if tool:
+        if any(h.node == proposal.node_id and h.state == "conflicted" for h in ep.book.notes.values()):
+            return "evidence_conflict"
+        if numbered.conflict(ep, proposal, d["role"]):
+            return "cross_disagreement"
+    recent = ep.decisions[-4:-1]
+    if any(x.get("invalid") or x.get("repeated") or
+           ("event" in x and (ep.book.events[x["after"]]["error"] or
+                             not ep.book.events[x["after"]]["result"].get("ok", True))) for x in recent):
+        return "rejection"
+    if tool and sum(m.action in EXECUTABLE for m in ep.moves) >= 2 and ep.calls:
+        call = ep.calls[-1]
+        if any(isinstance(call.get(key), (int, float)) and call[key] < threshold
+               for key, threshold in (("choice_conf", .78), ("choice_margin", .45))):
+            return "low_confidence"
+    if len(recent) == 3 and not any(
+            "event" in x and not x.get("repeated") and not ep.book.events[x["after"]]["error"]
+            and ep.book.events[x["after"]]["result"].get("ok", True) for x in recent):
+        return "stalled"
+    if since >= 6 and (ep.requests or proposal.action in ("wait", "request_evidence")):
+        return "pending_request"
+    return ""
+
+
 def view(ep, proposal, d, trigger):
     book = ep.book
     lines = [f"Goal {ep.room.goal}; trigger {trigger}. Steps/calls/captain remaining "
              f"{ep.cfg['max_steps']-len(book.events)}/{ep.cfg['max_calls']-len(ep.calls)}/"
-             f"{ep.cfg['max_reviews']-len(ep.reviewed)}.",
-             f"Worker {d['role']} proposed {encode(asdict(proposal)) if proposal else 'invalid'}."]
+             f"{ep.cfg['max_reviews']-len(ep.reviewed)}."]
+    if not ep.v7:
+        lines.append(f"Worker {d['role']} proposed {encode(asdict(proposal)) if proposal else 'invalid'}.")
     lines.extend(f"Station {r}" + (" (waiting)" if r in ep.waiting else "") for r in ROLES)
     public = {v:f"P{i}" for i,v in enumerate(ep.room.public)}
     stations, interfaces, tasks = {}, {}, []
@@ -73,11 +122,17 @@ def view(ep, proposal, d, trigger):
     # A complete legal worker action might not be in the ranked menu. Keep it eligible.
     if proposal and proposal.action in EXECUTABLE:
         options = stations[d["role"]]
-        if proposal in options:
-            options.remove(proposal)
-        options.insert(0, proposal)
+        if ep.v7:
+            if proposal not in options:
+                options.append(proposal)
+                options.sort(key=lambda a: numbered.trust_priority(book, a))
+        else:
+            if proposal in options:
+                options.remove(proposal)
+            options.insert(0, proposal)
     choices, shown, menu, facts, devices = [], [], [], [], []
-    limit = min(6600, ep.cfg["context"] * 2) - len(SYSTEM)
+    system = V7_SYSTEM if ep.v7 else SYSTEM
+    limit = min(6600, ep.cfg["context"] * 2) - len(system)
     lines += ["Current global choices:", "Shared evidence:", "Observed devices and dependencies:"]
     used = sum(len(line) + 1 for line in lines)
     lines = lines[:-3]
@@ -94,7 +149,8 @@ def view(ep, proposal, d, trigger):
             detail = encode(action.arguments) if action.arguments else ""
             entry = f"{len(choices)+1}. {role} {action.action} {action.node_id} {detail}"
             needed = sum(len(line) + 1 for line in [entry] + new_facts + new_devices)
-            if used + needed > limit - (900 if index > 0 else 0):
+            required_proposal = ep.v7 and role == d["role"] and action == proposal
+            if used + needed > limit - (900 if index > 0 and not required_proposal else 0):
                 continue
             choices.append((role, action))
             menu.append(entry)
@@ -114,12 +170,12 @@ def view(ep, proposal, d, trigger):
     for ref in reversed(book.facts):
         if ref in shown or book.withdrawn(ref):
             continue
-        line = fact_line(book, ref)
+        line = numbered.marked_fact(book, ref) if ep.v7 else fact_line(book, ref)
         if used + len(line) + 1 <= limit:
             shown.append(ref)
             facts.append(line)
             used += len(line) + 1
-    return chat(SYSTEM, lines + ["Current global choices:"] + menu + ["Shared evidence:"] + facts +
+    return chat(system, lines + ["Current global choices:"] + menu + ["Shared evidence:"] + facts +
                 ["Observed devices and dependencies:"] + devices), choices, shown, tasks
 
 
@@ -148,9 +204,12 @@ def review(ep, proposal, d):
     ep.reviewed.append(trigger)
     ep.captain_last = len(ep.decisions)
     d.update(review=True, trigger=trigger, expert_call=len(ep.calls), final_call=d["actor_call"])
+    if ep.v7:
+        d.update(proposer=d["role"], proposal=asdict(proposal) if proposal else None)
     try:
         data = json.loads(result["raw"])
-        if not isinstance(data, dict) or data.keys() != {"choice"} or type(data["choice"]) is not int:
+        if (not isinstance(data, dict) or type(data.get("choice")) is not int
+                or (data.keys() != {"choice"} and not ep.v7)):
             raise ValueError("Choose one numbered global action.")
         index = data["choice"]
         if not 1 <= index <= len(choices):
@@ -162,8 +221,31 @@ def review(ep, proposal, d):
     except ValueError as exc:
         result["error"] = str(exc)[:160]
         return proposal
+    if ep.v7:
+        apply_guidance(ep, data, result, d)
     result.update(action=asdict(move), target_role=role)
     d.update(captain_direct=True, team_review=(role != d["role"]), proposer=d["role"], role=role, proposal_node=d["node"],
              node=move.node_id, retrieved=refs, final_call=len(ep.calls))
     ep.waiting.discard(role)
     return move
+
+
+def apply_guidance(ep, data, result, d):
+    book = ep.book
+    for field, label, target, other in (
+            ("pin", "pinned", book.verified_refs, book.rejected_refs),
+            ("reject", "rejected", book.rejected_refs, book.verified_refs)):
+        values = data.get(field)
+        refs = list(dict.fromkeys(r for r in values if isinstance(r, str) and r in book.facts)) if isinstance(values, list) else []
+        target.update(refs)
+        other.difference_update(refs)
+        result[label] = refs
+    # A rejection takes precedence if both fields name the same reference.
+    result["pinned"] = [r for r in result["pinned"] if r in book.verified_refs]
+    note = data.get("note")
+    result["captain_note"] = ""
+    if isinstance(note, str) and note.strip():
+        ep.captain_note = note.strip()[:140]
+        ep.captain_note_ttl = 3
+        d["new_captain_note"] = True
+        result["captain_note"] = ep.captain_note

@@ -63,6 +63,10 @@ def bundles(book, node, refs, reserved):
                 rank = (4 if linked else 0) + int(f.value in reserved)
             else:
                 rank = 5 if sources else 3
+            if r in book.rejected_refs:
+                rank += 100
+            elif r in book.verified_refs:
+                rank -= 10
             if f.value not in ranked or ranked[f.value][0] > rank:
                 ranked[f.value] = rank, r
         pools[key] = sorted(ranked.values(), key=lambda x: x[0])[:14]
@@ -86,13 +90,16 @@ def bundles(book, node, refs, reserved):
             score = sum(s for s, _ in combo) + 3 * missing + len(mode) - len(set(ids))
             choices.append((score, Action(op, node, dict(zip(mode, ids)))))
         if choices:
-            choices.sort(key=lambda pair: pair[0])
+            choices.sort(key=lambda pair: (
+                bool(set(pair[1].arguments.values()) & book.rejected_refs),
+                pair[0]))
             best = choices[0][0]
             # Revisit speculative computations only after new work and supported alternatives.
             priority = 2 + best + 2 * len(successes) + len(attempts) // 5
             if successes and best >= 3:
                 priority += 12
-            yield Menu(priority, [a for s, a in choices[:8] if s <= best + 1])
+            marked = book.verified_refs or book.rejected_refs
+            yield Menu(priority, [a for s, a in choices[:8] if marked or s <= best + 1])
 
 
 def schedule(ep):

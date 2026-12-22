@@ -133,7 +133,7 @@ def suggest_arguments(prompt, candidates):
                      + json.dumps(candidates, separators=(",", ":")))
 
 
-def answer_candidate(book, goal, refs):
+def answer_candidate(book, goal, refs, *, exclude_failed=False):
     """Latest visible string from the goal that the team has not submitted."""
     tried = {e["args"]["answer"] for e in book.events if e["op"] == "submit_answer"}
     for event in reversed(book.events):
@@ -142,7 +142,8 @@ def answer_candidate(book, goal, refs):
         for ref in event["published"]:
             value = book.facts[ref].value
             if (ref in refs and isinstance(value, str) and value not in tried
-                    and not book.blocked(goal, "answer", ref)):
+                    and not book.blocked(goal, "answer", ref)
+                    and (not exclude_failed or (goal, str(value)) not in book.failed_answers)):
                 return ref
     return None
 

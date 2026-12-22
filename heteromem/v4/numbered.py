@@ -34,7 +34,7 @@ def local_menu(ep, role, nodes, refs, tasks):
     reserved = {p["init_value"] for info in book.interfaces.values()
                 for p in info.get("inputs", []) if "init_value" in p}
     moves = []
-    if goal in nodes and (answer := answer_candidate(book, goal, refs)):
+    if goal in nodes and (answer := answer_candidate(book, goal, refs, exclude_failed=ep.cfg.get("variant") == "v7")):
         moves.append(Action("submit_answer", goal, {"answer": answer}))
     moves.extend(Action("investigate", t.node) for t in tasks
                  if t.op == "investigate" and t.state != "DONE")
@@ -50,6 +50,8 @@ def local_menu(ep, role, nodes, refs, tasks):
         assigned = [a for m in menus for a in m.actions
                     if (a.node_id, a.action) == (focus.node, focus.op) and focus.matches(a.arguments)][:3]
     moves.extend(assigned + [a for a in options if a not in assigned])
+    if ep.cfg.get("variant") == "v7":
+        moves.sort(key=lambda a: trust_priority(book, a))
     moves = moves[:16]
     available = bool(focus and any((a.node_id, a.action) == (focus.node, focus.op)
                                   and focus.matches(a.arguments) for a in moves))
@@ -60,6 +62,8 @@ def local_menu(ep, role, nodes, refs, tasks):
         if (owner and owner != role and any(t in nodes for t in targets)
                 and role not in ep.requests.get((owner, node, field), "")):
             moves.append(Action("request_evidence", node, target_agent=owner, needed_field=field))
+    if ep.cfg.get("variant") == "v7":
+        moves.sort(key=lambda a: trust_priority(book, a))
     if ep.selective and not moves:
         moves.append(Action("wait"))
     return moves, available
@@ -73,6 +77,8 @@ def view(ep, role, advice=""):
     tasks = [t for n in nodes for t in tasks_for(book, n, refs, ep.since[role][n])]
     moves, available = local_menu(ep, role, nodes, refs, tasks)
     lines = [f"Station {role}. Goal device {room.goal}. Steps left: {ep.cfg['max_steps']-len(book.events)}."]
+    if ep.cfg.get("variant") == "v7" and ep.captain_note_ttl > 0:
+        lines.append("Captain guidance: " + ep.captain_note)
     if ep.leader and ep.leader.tasks:
         lines.append(ep.leader.briefing())
     if advice:
@@ -95,7 +101,7 @@ def view(ep, role, advice=""):
     worker = RANKED_WORKER if ep.selective else WORKER
     if ep.paired_review:
         worker = FOCUSED_WORKER if ep.focused else WORKER_REVIEW
-    if ep.cfg.get("variant") == "v6":
+    if ep.cfg.get("variant") in ("v6", "v7"):
         # Keep every displayed option and all its argument references together, then
         # admit extra observation lines only within the prompt budget.
         limit = min(6600, ep.cfg["context"] * 2) - len(worker)
@@ -117,7 +123,7 @@ def view(ep, role, advice=""):
         for ref in refs:
             if ref in shown:
                 continue
-            line = fact_line(book, ref)
+            line = marked_fact(book, ref)
             if len(line) + 1 <= space:
                 lines.append(line)
                 shown.append(ref)
@@ -138,7 +144,7 @@ def view(ep, role, advice=""):
     for ref in refs:
         if ref in pinned:
             continue
-        line = fact_line(book, ref)
+        line = marked_fact(book, ref)
         if len(line) < space:
             lines.append(line)
             shown.append(ref)
@@ -147,8 +153,22 @@ def view(ep, role, advice=""):
 
 
 
-def fact_with_lineage(book, ref):
+def trust_priority(book, action):
+    refs = set(action.arguments.values())
+    return (bool(refs & book.rejected_refs), -len(refs & book.verified_refs))
+
+
+def marked_fact(book, ref):
     line = fact_line(book, ref)
+    if ref in book.verified_refs:
+        line += " [VERIFIED]"
+    if ref in book.rejected_refs:
+        line += " [REJECTED]"
+    return line
+
+
+def fact_with_lineage(book, ref):
+    line = marked_fact(book, ref)
     if book.lineage.get(ref):
         event = book.events[int(ref.split(".")[0][1:]) - 1]
         line += " via " + compact(event["refs"], 90)
