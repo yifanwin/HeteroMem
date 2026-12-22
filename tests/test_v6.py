@@ -36,11 +36,11 @@ class TestV6(unittest.TestCase):
             freeze(path)
             plan = json.loads((path/"plan.json").read_text())
         self.cfg = plan["config"]
-        self.assertEqual(len(plan["jobs"]), 144)
+        self.assertEqual(len(plan["jobs"]), 180)
         self.assertEqual((self.cfg["max_steps"], self.cfg["max_calls"], self.cfg["max_reviews"]), (80, 100, 8))
-        self.assertEqual(self.cfg["remote_max_output"], 4096)
+        self.assertEqual(self.cfg["remote_max_output"], 16384)
         self.assertEqual(self.cfg["max_output"], 256)
-        self.assertEqual(self.cfg["small"], "Qwen3-VL-8B-Instruct")
+        self.assertEqual(self.cfg["small"], "Qwen4-35B-A3B-FP8")
         self.assertTrue(self.cfg["thinking"])
 
     def episode(self, group="mixed", pick=1):
