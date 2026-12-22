@@ -158,8 +158,9 @@ class ChatPolicy:
                    prompt=prompt, raw=choice["message"].get("content") or "", seconds=duration,
                    input=usage["prompt_tokens"], output=usage["completion_tokens"],
                    finish=choice.get("finish_reason"), retries=retries)
+        row["thinking"] = self.thinking
         if self.thinking:
-            row.update(thinking=True, reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+            row.update(reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                        reasoning_present=bool(choice["message"].get("reasoning_content")), usage=usage)
         return row
 

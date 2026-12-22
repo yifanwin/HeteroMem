@@ -38,10 +38,10 @@ class TestV6(unittest.TestCase):
         self.cfg = plan["config"]
         self.assertEqual(len(plan["jobs"]), 144)
         self.assertEqual((self.cfg["max_steps"], self.cfg["max_calls"], self.cfg["max_reviews"]), (80, 100, 8))
-        self.assertEqual(self.cfg["remote_max_output"], 4096)
+        self.assertEqual(self.cfg["remote_max_output"], 512)
         self.assertEqual(self.cfg["max_output"], 256)
         self.assertEqual(self.cfg["small"], "Qwen3-VL-8B-Instruct")
-        self.assertTrue(self.cfg["thinking"])
+        self.assertFalse(self.cfg["thinking"])
 
     def episode(self, group="mixed", pick=1):
         models = {"small":Model(self.cfg["small"]), "large":Model(self.cfg["large"], pick)}
