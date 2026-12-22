@@ -1,0 +1,5 @@
+{
+  "independent": "/data_cfs/yejianheng/HeteroMem-v6.2/outputs/qwen3-8b-deepseek/v6.2/independent",
+  "small": "/data_cfs/yejianheng/HeteroMem-v6.2/outputs/qwen3-8b-deepseek/v6.2/small",
+  "large": "/data_cfs/yejianheng/HeteroMem-v6.2-large-ind/outputs/qwen3-8b-deepseek/v6.2-large-ind/large_independent"
+}
