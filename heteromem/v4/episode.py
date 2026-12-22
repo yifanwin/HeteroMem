@@ -9,6 +9,7 @@ from .communication import Channel, VARIANTS
 from .context import actor_view, encode, review_view
 from .review import Question, question, recommendation
 from .tasks import validate
+from .router import route_turn
 from . import captain, coordination, frontier, numbered
 from ..v5 import LEADERS, Leader
 
@@ -24,6 +25,9 @@ class Episode(AutonomousEpisode):
         variant = cfg.get("variant")
         self.v5 = variant == "v5"
         self.v6 = variant == "v6"
+        self.v72 = variant == "v7.2"
+        self.large_calls = 0
+        self.station_error = {r: False for r in ROLES}
         self.captain_last = 0
         self.early_review = self.v5 and cfg.get("leader_version") == "v5.9"
         self.focused = self.early_review or (self.v5 and cfg.get("leader_version") == "v5.8")
@@ -34,7 +38,7 @@ class Episode(AutonomousEpisode):
             self.expert = self.actor
         self.opening = policies.get("opening")
         self.selective = self.paired_review or (self.v5 and cfg.get("leader_version") == "v5.5")
-        self.selective = self.selective or self.v6
+        self.selective = self.selective or self.v6 or self.v72
         self.numbered = self.selective or (self.v5 and cfg.get("leader_version") == "v5.4")
         self.leader = Leader() if self.v5 and not self.paired_review and group in LEADERS else None
         self.channel = Channel(variant, cfg.get("communication_version", 1)) if variant in VARIANTS else None
@@ -68,10 +72,25 @@ class Episode(AutonomousEpisode):
             view = frontier.view(self, role, self.moves, advice)
         else:
             view = actor_view(self, role, advice)
-        actor = self.opening if self.opening and not self.reviewed else self.actor
-        result = actor.generate(view.messages, self.cfg["max_output"])
-        if actor is self.opening:
-            result["shared"] = True
+        if self.v72:
+            if self.group == "mixed":
+                use_large, reason = route_turn(
+                    self.moves, station_error=self.station_error[role],
+                    large_calls=self.large_calls, max_large_calls=self.cfg.get("max_large_calls", 55))
+                actor = self.expert if use_large else self.actor
+            else:
+                use_large = self.group == "large"
+                reason = "all_large" if use_large else "all_small"
+                actor = self.actor
+            limit = self.cfg["remote_max_output" if use_large else "max_output"]
+            result = actor.generate(view.messages, limit)
+            self.large_calls += int(use_large)
+            result.update(routed="large" if use_large else "small", route_reason=reason)
+        else:
+            actor = self.opening if self.opening and not self.reviewed else self.actor
+            result = actor.generate(view.messages, self.cfg["max_output"])
+            if actor is self.opening:
+                result["shared"] = True
         result.update(role=role, review=False, retrieved=view.refs, candidates=view.candidates,
                       tasks=[dict(asdict(t), inputs=list(t.inputs), outputs=list(t.outputs)) for t in view.tasks], bonus=self.bonus)
         if self.leader:
@@ -87,17 +106,21 @@ class Episode(AutonomousEpisode):
             else:
                 action = parse(result["raw"])
             validate(action, role, self.room, self.book, view.refs)
-            if (self.v5 or self.v6) and self.group != "expert" and action.action == "request_expert":
+            if (self.v5 or self.v6 or self.v72) and self.group != "expert" and action.action == "request_expert":
                 raise ValueError("No local reviewer. Report a blocker using wait.")
             if advice and action.action == "request_expert":
                 raise ValueError("Choose a final action after review.")
         except ValueError as exc:
             result["error"] = str(exc)[:160]
+            if self.v72:
+                self.station_error[role] = True
             return None
         result["action"] = asdict(action)
         return action
 
     def review(self, proposal, d):
+        if self.v72:
+            return proposal
         if self.v6:
             return captain.review(self, proposal, d)
         if self.paired_review:
@@ -197,6 +220,10 @@ class Episode(AutonomousEpisode):
                 self.channel.send(self, role, action, d)
         pending = dict(self.requests)
         super().apply(role, action, d)
+        if self.v72:
+            event = self.book.events[-1] if d.get("event") else None
+            self.station_error[role] = action is None or bool(event and (
+                event["error"] or (event["op"] == "submit_answer" and not event["result"].get("is_win"))))
         if action and action.action == "request_expert":
             self.corrections[role] = f"Review unavailable ({d['suppressed']}). Check evidence or switch tasks."
         for key, senders in self.requests.items():

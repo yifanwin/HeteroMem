@@ -95,7 +95,7 @@ def view(ep, role, advice=""):
     worker = RANKED_WORKER if ep.selective else WORKER
     if ep.paired_review:
         worker = FOCUSED_WORKER if ep.focused else WORKER_REVIEW
-    if ep.cfg.get("variant") == "v6":
+    if ep.cfg.get("variant") in ("v6", "v7.2"):
         # Keep every displayed option and all its argument references together, then
         # admit extra observation lines only within the prompt budget.
         limit = min(6600, ep.cfg["context"] * 2) - len(worker)

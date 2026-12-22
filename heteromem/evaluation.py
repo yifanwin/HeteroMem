@@ -126,12 +126,16 @@ def summarize(rows):
     return result
 
 
-def evaluate(folder):
+def evaluate(folder, *, paths=None, group_aliases=None):
     rows, groups, ports = [], defaultdict(list), {}
     reviews, tiers, cases = {}, defaultdict(list), defaultdict(list)
     suite = None
-    for path in sorted(folder.glob("*/*/*/trace.json")):
+    if paths is None:
+        paths = folder.glob("*/*/*/trace.json")
+    for path in sorted(paths):
         trace = json.loads(path.read_text())
+        if group_aliases:
+            trace["group"] = group_aliases.get(trace["group"], trace["group"])
         current = trace["config"].get("suite","legacy")
         if suite is not None and current != suite:
             raise ValueError("Keep different case suites in separate output folders")

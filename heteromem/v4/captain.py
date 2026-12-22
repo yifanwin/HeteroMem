@@ -13,7 +13,7 @@ EXECUTABLE = ("investigate", "tool_call", "use_item", "submit_answer")
 
 
 def reason(ep, proposal, d):
-    if ep.group == "independent" or len(ep.reviewed) >= ep.cfg["max_reviews"] or len(ep.calls) >= ep.cfg["max_calls"]:
+    if ep.group in ("independent", "large_independent") or len(ep.reviewed) >= ep.cfg["max_reviews"] or len(ep.calls) >= ep.cfg["max_calls"]:
         return ""
     if proposal and proposal.action == "submit_answer":
         return ""

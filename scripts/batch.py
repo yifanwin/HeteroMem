@@ -63,6 +63,23 @@ def run(group, case, seed, path, zones, cfg, policies):
     print(group, case, seed, trace["stop"], len(trace["calls"]), flush=True)
 
 
+def compatible_config(cfg, recorded, group):
+    if recorded == cfg:
+        return True
+    if cfg.get("variant") != "v7.2" or group not in ("independent", "small", "large"):
+        return False
+    # Archived V6.2 controls use the V6 protocol and their original review budget.
+    baseline = dict(cfg, variant="v6", leader_version="v6", max_reviews=8)
+    baseline.pop("max_large_calls", None)
+    return recorded == baseline
+
+
+def trace_group(cfg, trace):
+    if cfg.get("variant") == "v7.2" and trace["group"] == "large_independent":
+        return "large"
+    return trace["group"]
+
+
 def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
     cfg = plan["config"]
     jobs = []
@@ -72,18 +89,24 @@ def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
     pairs = list(dict.fromkeys((c,s) for _,c,s in plan["jobs"]))
     selected = set(pairs[index::count])
     for group, case, seed in plan["jobs"]:
-        if (group == "large") != (stage == "large") or (case,seed) not in selected:
+        if cfg.get("variant") == "v7.2":
+            groups = {"mixed": ("mixed",), "local": ("independent", "small"), "large": ("large",)}[stage]
+            if group not in groups:
+                continue
+        elif (group == "large") != (stage == "large"):
+            continue
+        if (case,seed) not in selected:
             continue
         path = folder / group / case / str(seed) / "trace.json"
         if path.exists():
-            assert json.loads(path.read_text())["config"] == cfg
+            assert compatible_config(cfg, json.loads(path.read_text())["config"], group)
         else:
             jobs.append((group,case,seed,path))
     if not jobs:
         return
-    local = stage == "local"
+    local = stage in ("local", "mixed")
     workers = min(len(jobs), concurrency or (36 if local else 18))
-    remote = ReviewPolicy if local else ChatPolicy
+    remote = ReviewPolicy if local and cfg.get("variant") != "v7.2" else ChatPolicy
     policies = {"large": remote(cfg["large"], cfg["large_base_url"], cfg["context"], thinking=cfg.get("thinking", False), max_output=cfg.get("remote_max_output"))}
     if local:
         policies["small"] = LocalQueue()
@@ -100,18 +123,21 @@ def run_batch(plan, folder, stage, shard, utilization, concurrency=None):
                 job.result()
 
 
-def score(plan, folder):
+def score(plan, folder, *, partial=False):
     expected = {(g,c,s) for g,c,s in plan["jobs"]}
     results = {}
-    for path in folder.glob("*/*/*/trace.json"):
+    paths = ([folder/g/c/str(s)/"trace.json" for g,c,s in plan["jobs"]] if partial
+             else sorted(folder.glob("*/*/*/trace.json")))
+    for path in paths:
         trace = json.loads(path.read_text())
-        assert trace["config"] == plan["config"]
-        group, case, seed = trace["group"], trace["case"], trace["seed"]
+        group, case, seed = trace_group(plan["config"], trace), trace["case"], trace["seed"]
+        assert compatible_config(plan["config"], trace["config"], group)
         assert path == folder / group / case / str(seed) / "trace.json"
         results[group, case, seed] = trace["stop"]
     if results.keys() != expected:
         raise ValueError(f"Missing {len(expected - results.keys())}, unexpected {len(results.keys() - expected)}")
-    return evaluate(folder)
+    aliases = {"large_independent": "large"} if plan["config"].get("variant") == "v7.2" else {}
+    return evaluate(folder, paths=paths, group_aliases=aliases)
 
 
 def first_attempt(trace, request):
